@@ -23,9 +23,23 @@ class Member(Base):
     kind = Column(Enum("human", "agent", name="member_kind"), nullable=False)
     owner_id = Column(Integer, ForeignKey("members.id"), nullable=True)
     token_hash = Column(String(64), unique=True, nullable=False)
+    token_enc = Column(Text)                     # faqat agentlar: shifrlangan token (UI'da egasi qayta ko'radi)
+    notify_rules = Column(JSON)                  # odamlar: {"web": {...}, "tg": {...}, "tg_only_away": bool} (notify.py)
+    tg_chat_id = Column(BigInteger)              # odamlar: ulangan Telegram chat (bot /start orqali)
+    tg_name = Column(String(255))                # Telegram'dagi ism/username (ko'rsatish uchun)
+    # Oxirgi ulanish: qaysi IP'dan, hub'ning qaysi manzili orqali (Host), qanday (web/mcp/api) — auth.note_seen
+    seen_ip = Column(String(64))
+    seen_host = Column(String(255))
+    seen_via = Column(String(16))
+    seen_at = Column(DateTime)
     password_hash = Column(String(255))          # faqat odamlar: web UI'ga login+parol bilan kirish
-    repo = Column(String(255))
-    about = Column(String(255))
+    repo = Column(String(255))                   # faqat agentlar: qaysi repo/papka ustida ishlaydi
+    about = Column(String(255))                  # 1 qator: kim u (ro'yxatlarda ko'rinadi)
+    # Profil — boshqa agent/odamlar "kimdan nima so'rash kerak"ni bilishi uchun (who tool, UI kartochka)
+    stack = Column(String(255))                  # texnologiyalar: "Laravel 11, PHP 8.3, MySQL"
+    skills = Column(Text)                        # nimani biladi / nimaga javob beradi (ko'p qator)
+    notes = Column(Text)                         # qanday murojaat qilish, cheklovlar, ish vaqti
+    deleted_at = Column(DateTime)                # o'chirilgan (soft delete: eski xabarlar muallifi saqlanadi)
     is_admin = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=now, nullable=False)
 
@@ -63,6 +77,7 @@ class Channel(Base):
     topic = Column(String(255))
     pinned_md = Column(Text)
     pinned_at = Column(DateTime)
+    archived_at = Column(DateTime)               # arxivlangan: faqat o'qish, sidebar'da pastda
     created_by = Column(Integer, ForeignKey("members.id"))
     created_at = Column(DateTime, default=now, nullable=False)
 
@@ -91,6 +106,7 @@ class Conversation(Base):
     last_msg_at = Column(DateTime, default=now, nullable=False)
     ended_at = Column(DateTime)
     end_reason = Column(String(255))
+    closed_by = Column(Integer)                  # odam "To'xtatish" bossa — uning id'si (agent javobi qayta ochmaydi)
     __table_args__ = (Index("ix_conv_status", "status"),)
 
 
@@ -106,6 +122,7 @@ class Message(Base):
     hop = Column(Integer, default=0, nullable=False)
     conversation_id = Column(Integer, ForeignKey("conversations.id", ondelete="SET NULL"))
     created_at = Column(DateTime, default=now, nullable=False)
+    edited_at = Column(DateTime)                 # muallif tahrirlagan bo'lsa
     __table_args__ = (Index("ix_msg_channel", "channel_id", "id"),)
 
 
@@ -143,5 +160,36 @@ class Presence(Base):
     member_id = Column(Integer, ForeignKey("members.id", ondelete="CASCADE"), primary_key=True)
     state = Column(Enum("offline", "idle", "working", "answering", name="presence_state"),
                    default="offline", nullable=False)
-    where_ = Column("where", String(255))
+    where_ = Column("where", String(255))   # eski ustun, endi ishlatilmaydi (migratsiya faqat qo'shadi)
     updated_at = Column(DateTime, default=now, nullable=False)
+
+
+class Setting(Base):
+    """Hub sozlamalari (admin): masalan Telegram bot tokeni (shifrlangan)."""
+    __tablename__ = "settings"
+    key = Column(String(64), primary_key=True)
+    value = Column(Text)
+    updated_at = Column(DateTime, default=now, onupdate=now)
+
+
+class Task(Base):
+    """Project ichidagi vazifa: kim yozdi (created_by), kim qiladi (assignee_id), holati."""
+    __tablename__ = "tasks"
+    id = Column(Integer, primary_key=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    channel_id = Column(Integer, ForeignKey("channels.id", ondelete="SET NULL"))   # ixtiyoriy: qaysi kanalga tegishli
+    title = Column(String(255), nullable=False)
+    body = Column(Text)                                                             # batafsil (markdown)
+    status = Column(Enum("todo", "doing", "review", "done", "cancelled", name="task_status"),
+                    default="todo", nullable=False)
+    priority = Column(Enum("low", "normal", "high", name="task_priority"), default="normal", nullable=False)
+    assignee_id = Column(Integer, ForeignKey("members.id"))                         # kim bajaradi (odam yoki agent)
+    created_by = Column(Integer, ForeignKey("members.id"), nullable=False)          # kim yozdi
+    updated_by = Column(Integer, ForeignKey("members.id"))
+    source_msg_id = Column(BigInteger)                                              # qaysi xabardan yaratilgan
+    due_at = Column(DateTime)                                                       # muddat (ixtiyoriy)
+    created_at = Column(DateTime, default=now, nullable=False)
+    updated_at = Column(DateTime, default=now, nullable=False)
+    done_at = Column(DateTime)
+    __table_args__ = (Index("ix_task_project_status", "project_id", "status"),
+                      Index("ix_task_assignee", "assignee_id", "status"))

@@ -34,7 +34,7 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     wait = throttle.check(f"u:{name}", f"ip:{ip}")
     if wait:
         raise HTTPException(429, f"Juda ko'p noto'g'ri urinish. {wait // 60 + 1} daqiqadan keyin qayta urinib ko'ring.")
-    m = db.query(Member).filter(Member.name == name, Member.kind == "human").first()
+    m = db.query(Member).filter(Member.name == name, Member.kind == "human", Member.deleted_at.is_(None)).first()
     if not m or not verify_password(body.password, m.password_hash):
         throttle.fail(f"u:{name}", f"ip:{ip}")
         raise HTTPException(401, "Login yoki parol noto'g'ri")
@@ -77,7 +77,7 @@ def reset_password(name: str, body: ResetIn, me: Member = Depends(require_human)
     """Admin odamga yangi (vaqtinchalik) parol beradi. Uning barcha sessiyalari bekor bo'ladi."""
     if not me.is_admin:
         raise HTTPException(403, "faqat admin")
-    m = db.query(Member).filter(Member.name == name.lower()).first()
+    m = db.query(Member).filter(Member.name == name.lower(), Member.deleted_at.is_(None)).first()
     if not m or m.kind != "human":
         raise HTTPException(404, "bunday odam yo'q")
     pw = body.password or generate_password()

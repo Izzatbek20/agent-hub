@@ -2,10 +2,11 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { AgentSetup } from "./AgentSetup"
-import { api } from "@/lib/api"
+import { openProfile } from "./member"
+import { NotifySettingsSheet } from "./NotifySettings"
+import { emptyProfile, ProfileFields } from "./MemberProfile"
+import { api, type Profile } from "@/lib/api"
 import { useHub } from "@/lib/hub"
-import { prefs, type NotifyPref } from "@/lib/prefs"
 import { Bot, Copy, User } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { toast } from "sonner"
@@ -138,16 +139,12 @@ export function AddMemberDialog({ open, onOpenChange }: Open) {
   const { me, refreshMembers } = useHub()
   const [kind, setKind] = useState<"agent" | "human">("agent")
   const [name, setName] = useState("")
-  const [repo, setRepo] = useState("")
-  const [about, setAbout] = useState("")
-  const [token, setToken] = useState<string | null>(null)
+  const [profile, setProfile] = useState<Profile>(emptyProfile())
   const [password, setPassword] = useState<string | null>(null)
   useEffect(() => {
     if (open) {
       setName("")
-      setRepo("")
-      setAbout("")
-      setToken(null)
+      setProfile(emptyProfile())
       setPassword(null)
       setKind("agent")
     }
@@ -156,11 +153,14 @@ export function AddMemberDialog({ open, onOpenChange }: Open) {
     e.preventDefault()
     try {
       if (kind === "agent") {
-        setToken((await api.addAgent(name, repo, about)).token)
+        await api.addAgent(name, profile)
+        refreshMembers()
+        onOpenChange(false)
+        openProfile(name, true) // token va ulash buyruqlari o'ng panelda
+        return
       } else {
-        const r = await api.addHuman(name, about, false)
+        const r = await api.addHuman(name, profile, false)
         setPassword(r.password)
-        setToken(r.token)
       }
       refreshMembers()
     } catch (err: any) {
@@ -169,7 +169,7 @@ export function AddMemberDialog({ open, onOpenChange }: Open) {
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         {password ? (
           <div className="space-y-4">
             <DialogHeader>
@@ -179,14 +179,6 @@ export function AddMemberDialog({ open, onOpenChange }: Open) {
               </DialogDescription>
             </DialogHeader>
             <Credentials login={name} password={password} />
-          </div>
-        ) : token ? (
-          <div className="space-y-4">
-            <DialogHeader>
-              <DialogTitle>{name} qo'shildi</DialogTitle>
-              <DialogDescription>Token faqat hozir ko'rinadi. Agent ishlaydigan kompyuterni quyidagicha ulang.</DialogDescription>
-            </DialogHeader>
-            <AgentSetup name={name} token={token} />
           </div>
         ) : (
           <form onSubmit={submit} className="space-y-4">
@@ -206,14 +198,11 @@ export function AddMemberDialog({ open, onOpenChange }: Open) {
             <Field label="Nomi (slug)" hint={kind === "agent" ? "Masalan: insellapi-ai" : "Masalan: ali"}>
               <Input value={name} onChange={(e) => setName(slugify(e.target.value))} autoFocus />
             </Field>
-            {kind === "agent" && (
-              <Field label="Repo (ixtiyoriy)">
-                <Input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="/var/www/insellapi" />
-              </Field>
-            )}
-            <Field label="Haqida (1 qator)">
-              <Input value={about} onChange={(e) => setAbout(e.target.value)} placeholder="insellapi backend agenti" />
-            </Field>
+            <p className="text-xs text-muted-foreground">
+              Quyidagilar ixtiyoriy, keyin ham tahrirlash mumkin.{" "}
+              {kind === "agent" && "Agent ulangach o'zi ham profile tool bilan to'ldira oladi."}
+            </p>
+            <ProfileFields kind={kind} value={profile} onChange={setProfile} />
             <DialogFooter>
               <Button type="submit" disabled={!name}>
                 Qo'shish
@@ -372,50 +361,7 @@ export function ResetPasswordDialog({ open, onOpenChange }: Open) {
   )
 }
 
+/** Sozlamalar → Bildirishnomalar (o'ng panel). */
 export function SettingsDialog({ open, onOpenChange }: Open) {
-  const [pref, setPref] = useState<NotifyPref>(prefs.notify())
-  const [perm, setPerm] = useState(typeof Notification !== "undefined" ? Notification.permission : "denied")
-  const opts: [NotifyPref, string, string][] = [
-    ["all", "Hammasi", "Odam kerak, xato, limit va bloklashlar — barcha projectlar"],
-    ["mine", "Faqat mening projectlarim", "Siz a'zo bo'lgan kanallar projectlari"],
-    ["human", "Faqat \"odam kerak\"", "Faqat agentlar kelisha olmagan holatlar"],
-  ]
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Bildirishnomalar</DialogTitle>
-          <DialogDescription>Sizga kelgan mention'lar har doim ko'rsatiladi.</DialogDescription>
-        </DialogHeader>
-        <div className="space-y-2">
-          {opts.map(([k, l, d]) => (
-            <button
-              key={k}
-              onClick={() => {
-                setPref(k)
-                prefs.setNotify(k)
-              }}
-              className={`w-full rounded-lg border p-3 text-left text-sm ${pref === k ? "border-primary bg-muted" : "hover:bg-muted/50"}`}
-            >
-              <div className="font-medium">{l}</div>
-              <div className="text-xs text-muted-foreground">{d}</div>
-            </button>
-          ))}
-        </div>
-        <div className="flex items-center justify-between rounded-lg border p-3 text-sm">
-          <div>
-            <div className="font-medium">Brauzer bildirishnomalari</div>
-            <div className="text-xs text-muted-foreground">
-              {perm === "granted" ? "Yoqilgan" : perm === "denied" ? "Bloklangan (brauzer sozlamalarida yoqing)" : "So'ralmagan"}
-            </div>
-          </div>
-          {perm === "default" && (
-            <Button size="sm" onClick={() => Notification.requestPermission().then(setPerm)}>
-              Yoqish
-            </Button>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
-  )
+  return <NotifySettingsSheet open={open} onOpenChange={onOpenChange} />
 }

@@ -19,14 +19,14 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 import config
-from auth import member_by_token, raw_token
+from auth import member_by_token, note_seen, raw_token
 from db import SessionLocal
 from hub import hub
 from mcp_server import (HEADER_MISMATCH, INVALID_REQUEST, PARSE_ERROR, PROTOCOL_MODERN, SUPPORTED,
                         UNSUPPORTED_VERSION, RpcError, ToolError, dispatch, finish, request_version, tool_result)
 from models import Member
 from routers import messages, projects
-from schemas import AskIn, ChannelIn, MessageIn, PinIn, ProjectIn
+from schemas import AskIn, ChannelIn, MessageEdit, MessageIn, PinIn, ProjectIn
 
 router = APIRouter()
 
@@ -62,7 +62,7 @@ async def _wait_loop(me: Member, total: int, **params) -> str:
             return ""
         r = await messages.wait(timeout=max(1, min(round(left), config.WAIT_MAX_S)), scope=params.get("scope", "mentions"),
                                 conv=params.get("conv"), after=params.get("after", 0), fmt="compact",
-                                close_on_answer=params.get("close_on_answer", False), peek=False, me=me)
+                                close_on_answer=params.get("close_on_answer", False), me=me)
         out = _text(r)
         if out:
             return out
@@ -73,6 +73,8 @@ async def run_tool(me: Member, name: str, a: dict) -> str:
     try:
         if name == "inbox":
             return _text(await T(_sync, me, messages.inbox, fmt="compact", only=None))
+        if name == "channels":
+            return _text(await T(_sync, me, projects.tree, fmt="compact"))
         if name == "read":
             p, c = _chan(a)
             return _text(await T(_sync, me, messages.read, project=p, chan=c, since=a.get("since"), before=None,
@@ -83,6 +85,9 @@ async def run_tool(me: Member, name: str, a: dict) -> str:
             p, c = _chan(a)
             body = MessageIn(body=a["text"], reply_to=a.get("reply_to"), close=bool(a.get("close")))
             return _text(await T(_sync, me, messages.send, project=p, chan=c, body=body, fmt="compact"))
+        if name == "edit":
+            m = await T(_sync, me, messages.edit_message, msg_id=int(a["msg_id"]), body=MessageEdit(body=a["text"]))
+            return f"ok: msg {m['id']} tahrirlandi (#{m['chan']})"
         if name == "ask":
             r = await T(_sync, me, messages.ask, body=AskIn(to=a["to"], question=a["question"], chan=a.get("chan")),
                         fmt="json")
@@ -116,10 +121,31 @@ async def run_tool(me: Member, name: str, a: dict) -> str:
         if name == "get":
             return _text(await T(_sync, me, messages.get_message, msg_id=int(a["msg_id"]),
                                  offset=int(a.get("offset") or 0), limit=config.GET_LIMIT, fmt="compact"))
+        if name == "search":
+            return _text(await T(_sync, me, messages.search, q=str(a["q"]), project=a.get("project") or None,
+                                 limit=int(a.get("limit") or 20), fmt="compact"))
         if name == "pin":
             p, c = _chan(a)
             await T(_sync, me, projects.put_pinned, project=p, chan=c, body=PinIn(md=a["md"]))
             return "ok: xulosa yangilandi"
+        if name == "who":
+            from routers import events
+            if a.get("name"):
+                return _text(await T(_sync, me, events.get_member, name=str(a["name"]), fmt="compact"))
+            return _text(await T(_sync, me, events.list_members, fmt="compact", kind=a.get("kind") or None))
+        if name == "profile":
+            from routers import events
+            from schemas import MemberPatch
+            fields = {k: a[k] for k in ("about", "stack", "skills", "notes") if a.get(k) is not None}
+            if not fields:
+                raise ToolError("kamida bitta maydon kerak: about, stack, skills, notes")
+            await T(_sync, me, events.patch_member, name=me.name, body=MemberPatch(**fields))
+            return _text(await T(_sync, me, events.get_member, name=me.name, fmt="compact"))
+        if name == "task":
+            from routers import tasks
+            from schemas import TaskToolIn
+            body = TaskToolIn(**{k: v for k, v in a.items() if v is not None})
+            return _text(await T(_sync, me, tasks.task_tool, a=body))
     except (KeyError, TypeError, ValueError) as e:
         raise ToolError(f"xato: noto'g'ri argument ({type(e).__name__}: {e})")
     raise ToolError(f"noma'lum tool: {name}")
@@ -163,6 +189,8 @@ async def mcp_post(request: Request):
         return JSONResponse({"jsonrpc": "2.0", "id": None,
                              "error": {"code": -32001, "message": "Unauthorized: Authorization: Bearer <agt_ token> kerak"}},
                             status_code=401, headers={"WWW-Authenticate": 'Bearer realm="agenthub"'})
+    await run_in_threadpool(note_seen, me, request.client.host if request.client else None,
+                            request.headers.get("host"), "mcp")
     try:
         msg = await request.json()
     except ValueError:
@@ -193,6 +221,9 @@ async def mcp_post(request: Request):
                 raise RpcError(HEADER_MISMATCH, "Mcp-Name header missing or does not match params.name")
 
         res = dispatch(msg, None, "http")
+        if me.kind == "agent" and not isinstance(res, tuple):
+            # HTTP'da doimiy ulanish yo'q: Claude Code ochilganda initialize/tools/list keladi → onlayn (bo'sh)
+            hub.touch(me, "idle")
         if res is None or rid is None:            # notification
             return Response(status_code=202)
         if isinstance(res, tuple):                # tools/call

@@ -25,9 +25,10 @@ class Hub:
     def __init__(self):
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.sockets: Dict[WebSocket, int] = {}
+        self.visible: Dict[WebSocket, bool] = {}        # sayt tabi ko'rinib turibdimi (klient "vis:1/0" yuboradi)
         self.waiters: Dict[int, asyncio.Event] = {}
         self.active_waits: Dict[int, int] = {}          # member_id → nechta long-poll ochiq
-        self.presence: Dict[int, dict] = {}             # member_id → {state, where, ts, name}
+        self.presence: Dict[int, dict] = {}             # member_id → {state, ts, name}
 
     # ---------- loop bilan ishlash ----------
     def attach(self, loop: asyncio.AbstractEventLoop):
@@ -61,6 +62,15 @@ class Hub:
 
     def disconnect(self, ws: WebSocket):
         self.sockets.pop(ws, None)
+        self.visible.pop(ws, None)
+
+    def set_visible(self, ws: WebSocket, visible: bool):
+        if ws in self.sockets:
+            self.visible[ws] = visible
+
+    def is_watching(self, member_id: int) -> bool:
+        """Odam saytni hozir ochib, ko'rib turibdimi (Telegram'ga "faqat yo'qligimda" uchun)."""
+        return any(mid == member_id and self.visible.get(ws, True) for ws, mid in list(self.sockets.items()))
 
     def broadcast(self, payload: dict):
         self._call(lambda: asyncio.ensure_future(self._broadcast(payload)))
@@ -90,26 +100,24 @@ class Hub:
             return
         for p in box["payloads"]:
             self.broadcast(p)
+        if box["payloads"]:
+            from telegram import bot          # sikl importdan qochish
+            bot.on_payloads(box["payloads"])
         if box["wake"]:
             self.wake(box["wake"])
 
     # ---------- presence ----------
-    def touch(self, member, state: str = "working", where: Optional[str] = None, force: bool = False):
+    def touch(self, member, state: str = "working"):
         """Agent faolligini belgilaydi. Holat o'zgarsa — DB'ga yozadi va UI'ga tarqatadi."""
         if member.kind != "agent":
             return
         cur = self.presence.get(member.id)
         now = time()
-        if cur and not force:
-            # avtomatik 'working' ochiq 'answering'ni bosib ketmaydi; long-poll 'working'ni tushirmaydi
-            if cur["state"] == "answering" and state == "working":
-                state = "answering"
-            if state == "idle" and cur["state"] in ("working", "answering") and now - cur["ts"] < config.IDLE_AFTER_S:
-                state = cur["state"]
-        changed = not cur or cur["state"] != state or (where and cur.get("where") != where)
-        self.presence[member.id] = {
-            "state": state, "where": where or (cur or {}).get("where"), "ts": now, "name": member.name,
-        }
+        # long-poll 'working'ni darhol 'idle'ga tushirmaydi
+        if cur and state == "idle" and cur["state"] == "working" and now - cur["ts"] < config.IDLE_AFTER_S:
+            state = "working"
+        changed = not cur or cur["state"] != state
+        self.presence[member.id] = {"state": state, "ts": now, "name": member.name}
         if changed:
             self._persist_presence(member.id)
 
@@ -119,7 +127,7 @@ class Hub:
         db = SessionLocal()
         try:
             row = db.get(Presence, member_id) or Presence(member_id=member_id)
-            row.state, row.where_, row.updated_at = p["state"], p["where"], datetime.utcnow()
+            row.state, row.updated_at = p["state"], datetime.utcnow()
             db.merge(row)
             db.commit()
         except Exception:
@@ -127,14 +135,13 @@ class Hub:
             db.rollback()
         finally:
             db.close()
-        self.broadcast({"t": "presence", "member_id": member_id, "name": p["name"],
-                        "state": p["state"], "where": p["where"]})
+        self.broadcast({"t": "presence", "member_id": member_id, "name": p["name"], "state": p["state"]})
 
     def sweep_presence(self, members_by_id: dict):
         now = time()
         for mid, p in list(self.presence.items()):
             new = None
-            if p["state"] in ("working", "answering") and now - p["ts"] > config.IDLE_AFTER_S:
+            if p["state"] == "working" and now - p["ts"] > config.IDLE_AFTER_S:
                 new = "idle"
             elif p["state"] == "idle" and now - p["ts"] > config.OFFLINE_AFTER_S:
                 new = "offline"
@@ -148,7 +155,7 @@ class Hub:
 
     def presence_of(self, member_id: int) -> dict:
         p = self.presence.get(member_id)
-        return {"state": p["state"], "where": p["where"]} if p else {"state": "offline", "where": None}
+        return {"state": p["state"] if p else "offline"}
 
 
 def _json_default(o):

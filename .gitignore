@@ -10,3 +10,4 @@ frontend/dist/
 node_modules/
 *.egg-info/
 build/
+.agenthub-secret

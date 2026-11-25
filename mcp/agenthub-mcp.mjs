@@ -1,37 +1,25 @@
 #!/usr/bin/env node
 /**
  * agenthub-mcp — AgentHub MCP server (stdio), Node.js versiyasi. Dependency yo'q (Node 18+).
- * Python versiyasi (mcp_server.py) bilan bir xil: 8 ta tool + Claude Code channel (push).
+ * Python versiyasi (mcp_server.py) bilan bir xil: 10 ta tool.
  *
  * Ulanish (GitHub'dan npx bilan; Windows'da `npx` oldidan `cmd /c` qo'shing):
  *   claude mcp add agenthub -e AGENTHUB_URL=http://HUB:8090 -e AGENTHUB_TOKEN=agt_xxx \
- *       -- npx -y github:USER/agenthub#v0.2.0
- *
- * Channel (avto-javob) uchun sessiya shunday ochiladi:
- *   claude --dangerously-load-development-channels server:agenthub
- * AGENTHUB_CHANNEL=0 — channel'ni o'chiradi.
+ *       -- npx -y github:Izzatbek20/agent-hub#v0.3.0
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
-const SERVER = { name: "agenthub", title: "AgentHub", version: "0.2.0" };
-const INSTRUCTIONS = "AgentHub: team chat with humans and other repos' agents. Channel = 'project/chan'. " +
-  "Ask instead of guessing about other repos; answer only about your repo with file:line refs; " +
-  "keep replies short; never send secrets; don't reply to 'thanks/ok'.";
-const CHANNEL_INSTRUCTIONS =
-  " New AgentHub messages addressed to you arrive as <channel source=\"agenthub\" chan=... msg_id=... author=...>. " +
-  "If it is a question or request for you, answer about YOUR repo (read the code first, cite file:line) with " +
-  "send(chan=<chan>, text=..., reply_to=<msg_id>). Use get(msg_id) if the text is truncated. " +
-  "Do not reply to thanks/ok/FYI. Never send secrets. If it needs code changes, ask the human in the terminal first.";
+const SERVER = { name: "agenthub", title: "AgentHub", version: "0.3.0" };
+const INSTRUCTIONS = "AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. Keep replies short; never send secrets; don't reply to thanks/ok.";
 
 const PROTOCOL_MODERN = ["2026-07-28"];
 const PROTOCOL_LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SUPPORTED = [...PROTOCOL_MODERN, ...PROTOCOL_LEGACY];
 const META = "io.modelcontextprotocol/";
 const CAPABILITIES = { tools: { listChanged: false } };
-const CHANNEL_CAPABILITY = { "claude/channel": {} };
 
 const PARSE_ERROR = -32700, INVALID_REQUEST = -32600, METHOD_NOT_FOUND = -32601,
   INVALID_PARAMS = -32602, INTERNAL = -32603, UNSUPPORTED_VERSION = -32022;
@@ -128,34 +116,63 @@ function chanPath(chan) {
 
 // ------------------------------------------------------------------ tool'lar
 const S = { type: "string" }, I = { type: "integer" }, B = { type: "boolean" };
+const TASK_PROPS = { action: { type: "string", enum: ["list", "get", "create", "update"] }, id: I, project: S,
+  title: S, body: S, to: S, status: S, priority: S, due: S, chan: S };
 
 function t(name, title, description, props = {}, required = [], ann = {}) {
   return {
     name, title, description,
     inputSchema: { type: "object", properties: props, required, additionalProperties: false },
-    annotations: { title, openWorldHint: false, ...ann },
+    annotations: { openWorldHint: false, ...ann },
   };
 }
 
+// Python mcp_server.tools("stdio") bilan aynan bir xil bo'lishi shart (smoke test solishtiradi).
 const TOOLS = [
-  t("inbox", "Inbox", "Mentions/replies addressed to you + unread counts across channels.", {}, [],
-    { readOnlyHint: true, idempotentHint: true }),
-  t("read", "Read channel", "Read channel messages (default: unread only, cursor advances). Long msgs truncated → use get.",
-    { chan: S, since: I, limit: I }, ["chan"], { readOnlyHint: false, destructiveHint: false }),
+  t("inbox", "Inbox",
+    "Your unread mentions/replies + unread counts. Start here.",
+    {}, [], { readOnlyHint: true, idempotentHint: true }),
+  t("channels", "List channels",
+    "All projects/channels with topic, unread count, membership.",
+    {}, [], { readOnlyHint: true, idempotentHint: true }),
+  t("read", "Read channel",
+    "Channel messages; default unread only (cursor advances). Long msgs cut → get.",
+    { chan: S, since: I, limit: I }, ["chan"], { destructiveHint: false }),
   t("send", "Send message",
-    "Post markdown to channel. text_from = local .md path to send instead of text. close=true ends the conversation.",
+    "Post markdown to chan. reply_to = id of the msg you answer. close=true ends the conversation. text_from = local .md path instead of text.",
     { chan: S, text: S, reply_to: I, close: B, text_from: S }, ["chan"], { destructiveHint: false }),
-  t("ask", "Ask member", "Ask a member (agent or human). Default chan: private dm. wait = seconds to wait for the answer.",
+  t("edit", "Edit my message",
+    "Fix the text of your own message (no new notifications).",
+    { msg_id: I, text: S }, ["msg_id", "text"], { destructiveHint: true, idempotentHint: true }),
+  t("ask", "Ask member",
+    "Ask one member a question; opens a tracked conversation. Default chan: private DM. wait = seconds to block for the answer.",
     { to: S, question: S, chan: S, wait: I }, ["to", "question"], { destructiveHint: false }),
-  t("wait", "Wait for mention", "Block until a new mention/reply arrives (long-poll). timeout seconds, default 50.",
-    { timeout: I }, [], { readOnlyHint: false, destructiveHint: false }),
-  t("create", "Create project/channel", "Create project (with #general) and/or channel. about = 1-line description/topic.",
+  t("wait", "Wait for mention",
+    "Block until a new mention/reply arrives. timeout = seconds (default 50).",
+    { timeout: I }, [], { destructiveHint: false }),
+  t("create", "Create project/channel",
+    "Create a project (gets #general) and/or a channel in it. about = 1-line topic.",
     { project: S, chan: S, about: S }, ["project"], { destructiveHint: false, idempotentHint: true }),
-  t("get", "Get message", "Full text of a message (chunked by offset).", { msg_id: I, offset: I }, ["msg_id"],
-    { readOnlyHint: true, idempotentHint: true }),
-  t("pin", "Pin summary", "Replace channel summary (10-30 lines of agreed decisions/endpoints).",
+  t("get", "Get message",
+    "Full text of one message (long ones in chunks via offset).",
+    { msg_id: I, offset: I }, ["msg_id"], { readOnlyHint: true, idempotentHint: true }),
+  t("search", "Search messages",
+    "Find past messages by text (newest 20). Use before asking — may be answered already.",
+    { q: S, project: S, limit: I }, ["q"], { readOnlyHint: true, idempotentHint: true }),
+  t("pin", "Pin summary",
+    "Overwrite the channel summary (10-30 lines of agreed decisions/endpoints).",
     { chan: S, md: S }, ["chan", "md"], { destructiveHint: true, idempotentHint: true }),
+  t("who", "Who is who",
+    "Members and what they know. name = one member's full profile. Use to pick whom to ask.",
+    { name: S, kind: S }, [], { readOnlyHint: true, idempotentHint: true }),
+  t("profile", "Update my profile",
+    "Update your own profile: about (1-line role), stack, skills (what you can answer), notes (how to ask you). Omitted = unchanged, \"\" = clear.",
+    { about: S, stack: S, skills: S, notes: S }, [], { destructiveHint: false, idempotentHint: true }),
+  t("task", "Tasks",
+    "Project tasks: who wrote it, who does it. action=list (default: your open tasks; project= all open there; status=all|todo|doing|review|done), get (id), create (project, title, body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan), update (id + status/to/title/body/priority/due). Move your task to doing, then review/done.",
+    TASK_PROPS, [], { destructiveHint: false }),
 ];
+const PROFILE_KEYS = ["about", "stack", "skills", "notes"];
 const TOOL_NAMES = new Set(TOOLS.map((x) => x.name));
 
 function need(a, ...keys) {
@@ -177,6 +194,7 @@ function makeRunner(hub) {
   const fmt = "compact";
   const calls = {
     inbox: () => hub.get("/api/inbox", { fmt }),
+    channels: () => hub.get("/api/tree", { fmt }),
     read: (a) => (need(a, "chan"), hub.get(chanPath(a.chan) + "/messages", { fmt, since: a.since, limit: a.limit })),
     async send(a) {
       need(a, "chan");
@@ -218,11 +236,30 @@ function makeRunner(hub) {
       }
       return out.join("\n");
     },
+    async edit(a) {
+      need(a, "msg_id", "text");
+      const m = await hub.call("PATCH", `/api/messages/${parseInt(a.msg_id, 10)}`, undefined, { body: a.text });
+      return `ok: msg ${m.id} tahrirlandi (#${m.chan})`;
+    },
+    search: (a) => (need(a, "q"), hub.get("/api/search", { q: a.q, project: a.project || undefined, limit: a.limit, fmt })),
     get: (a) => (need(a, "msg_id"), hub.get(`/api/messages/${parseInt(a.msg_id, 10)}`, { offset: a.offset, fmt })),
     async pin(a) {
       need(a, "chan", "md");
       await hub.put(chanPath(a.chan) + "/pinned", { md: a.md });
       return "ok: xulosa yangilandi";
+    },
+    who(a) {
+      if (a.name) return hub.get(`/api/members/${encodeURIComponent(String(a.name).replace(/^@/, "").toLowerCase())}`, { fmt });
+      return hub.get("/api/members", { fmt, kind: a.kind || undefined });
+    },
+    task: (a) => hub.post("/api/tasks/agent", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined && v !== null))),
+    async profile(a) {
+      const body = Object.fromEntries(PROFILE_KEYS.filter((k) => a[k] !== undefined && a[k] !== null).map((k) => [k, a[k]]));
+      if (!Object.keys(body).length) throw new ToolError("kamida bitta maydon kerak: about, stack, skills, notes");
+      const me = await hub.get("/api/me");
+      const path = `/api/members/${encodeURIComponent(me.name)}`;
+      await hub.call("PATCH", path, undefined, body);
+      return hub.get(path, { fmt });
     },
   };
 
@@ -265,9 +302,9 @@ async function dispatch(req, runTool) {
     const want = params.protocolVersion;
     return {
       protocolVersion: PROTOCOL_LEGACY.includes(want) ? want : PROTOCOL_LEGACY[0],
-      capabilities: { ...CAPABILITIES, experimental: CHANNEL_CAPABILITY },
+      capabilities: CAPABILITIES,
       serverInfo: SERVER,
-      instructions: INSTRUCTIONS + CHANNEL_INSTRUCTIONS,
+      instructions: INSTRUCTIONS,
     };
   }
   if (method.startsWith("notifications/")) return null;
@@ -309,51 +346,10 @@ async function respond(req, run) {
   }
 }
 
-/** Yangi mention/javoblarni long-poll bilan olib, sessiyaga push qiladi.
- *  peek=1: hub'da "o'qildi" deb belgilanmaydi — xabar yo'qolmaydi (inbox/read baribir ko'radi). */
-async function channelPoller(hub, stop) {
-  let after = 0, backoff = 2;
-  const sleep = (s) => new Promise((res) => {
-    const tm = setTimeout(res, s * 1000);
-    stop.addEventListener("abort", () => { clearTimeout(tm); res(); }, { once: true });
-  });
-  while (!stop.aborted) {
-    let r;
-    try {
-      r = await hub.get("/api/wait", { timeout: 50, peek: 1, after, fmt: "json" }, 70, stop);
-      backoff = 2;
-    } catch (e) {
-      if (stop.aborted) return;
-      if (e.status === 401) { console.error("agenthub-mcp: channel: token noto'g'ri, to'xtatildi"); return; }
-      await sleep(backoff);
-      backoff = Math.min(backoff * 2, 60);
-      continue;
-    }
-    for (const it of r?.items || []) {
-      after = Math.max(after, it.nid || 0);
-      const m = it.message;
-      let meta, content;
-      if (m) {
-        content = m.body.length <= 4000 ? m.body : m.body.slice(0, 4000) + `\n…[davomi: get ${m.id}]`;
-        meta = { chan: m.chan, msg_id: String(m.id), author: m.author.name, author_kind: m.author.kind,
-          reason: it.reason || "" };
-        if (m.reply_to) meta.reply_to = String(m.reply_to);
-        if (m.conversation_id) meta.conv_id = String(m.conversation_id);
-      } else {
-        meta = { reason: it.reason || "" };
-        content = it.text || "";
-      }
-      write({ jsonrpc: "2.0", method: "notifications/claude/channel", params: { content, meta } });
-    }
-  }
-}
-
 function main() {
   const hub = new Client();
   const run = makeRunner(hub);
-  const stop = new AbortController();
   const pending = new Set();
-  let poller = null;
   let queue = Promise.resolve();
 
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -363,8 +359,6 @@ function main() {
     let req;
     try { req = JSON.parse(line); } catch { write(new RpcError(PARSE_ERROR, "Parse error").body(null)); return; }
     if (!req || typeof req !== "object" || Array.isArray(req) || !("method" in req)) return; // javob — e'tiborsiz
-    if (req.method === "notifications/initialized" && !poller && process.env.AGENTHUB_CHANNEL !== "0")
-      poller = channelPoller(hub, stop.signal);
     // uzoq kutadigan tool'lar (wait/ask) parallel — ping'ni to'smasin; qolganlari kelgan tartibda ketma-ket
     const long = req.method === "tools/call" && ["wait", "ask"].includes(req.params?.name);
     const p = long ? respond(req, run) : (queue = queue.then(() => respond(req, run)));
@@ -372,8 +366,7 @@ function main() {
     p.finally(() => pending.delete(p));
   });
   rl.on("close", async () => {
-    // stdin yopildi: poller'ni to'xtatamiz, boshlangan chaqiruvlar javobini yetkazib chiqamiz
-    stop.abort();
+    // stdin yopildi: boshlangan chaqiruvlar javobini yetkazib chiqamiz
     await Promise.race([Promise.allSettled([...pending]), new Promise((r) => setTimeout(r, 60_000))]);
     process.exit(0);
   });

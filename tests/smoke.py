@@ -27,6 +27,59 @@ from db import Base, SessionLocal, engine  # noqa: E402
 
 ok_count = 0
 
+# ------------------------------------------------------------------ soxta Telegram Bot API
+TG_TOKEN = "123456:TESTTOKEN_abcdefghijklmnopqrst"
+TG = {"updates": [], "sent": [], "lock": threading.Lock()}
+
+
+def start_fake_telegram() -> str:
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            _, tok, method = self.path.split("/", 2)
+            if tok != "bot" + TG_TOKEN:
+                return self._send(401, {"ok": False, "error_code": 401, "description": "Unauthorized"})
+            if method == "getMe":
+                return self._send(200, {"ok": True, "result": {"id": 1, "is_bot": True, "username": "test_bot"}})
+            if method == "getUpdates":
+                time.sleep(0.3)
+                with TG["lock"]:
+                    ups, TG["updates"] = TG["updates"], []
+                return self._send(200, {"ok": True, "result": ups})
+            if method == "sendMessage":
+                with TG["lock"]:
+                    TG["sent"].append(body)
+                return self._send(200, {"ok": True, "result": {"message_id": len(TG["sent"])}})
+            return self._send(200, {"ok": True, "result": True})
+
+        def _send(self, code, obj):
+            data = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+def tg_wait(pred, secs=8.0):
+    deadline = time.time() + secs
+    while time.time() < deadline:
+        with TG["lock"]:
+            hit = [m for m in TG["sent"] if pred(m)]
+        if hit:
+            return hit[0]
+        time.sleep(0.2)
+    return None
+
 
 def check(cond, what, extra=""):
     global ok_count
@@ -51,7 +104,8 @@ def main():
     db.commit()
     db.close()
 
-    env = dict(os.environ, AGENTHUB_PORT=str(PORT), AGENTHUB_HOST="127.0.0.1")
+    env = dict(os.environ, AGENTHUB_PORT=str(PORT), AGENTHUB_HOST="127.0.0.1", AGENTHUB_TG_API=start_fake_telegram(),
+               AGENTHUB_TG_BATCH_S="1")
     log = open(os.path.join(tempfile.gettempdir(), "agenthub-smoke.log"), "w")
     srv = subprocess.Popen([sys.executable, "main.py"], cwd=ROOT, env=env, stdout=log, stderr=log)
     try:
@@ -142,14 +196,23 @@ def run(t_ali, t_front, t_api):
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "create", "arguments": {"project": "insell", "chan": "payments"}}},
             {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "send", "arguments": {"chan": "insell/payments", "text": "@ali to'lov 💳 tayyor"}}},
-            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "read", "arguments": {"chan": "nope/x"}}}]
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "read", "arguments": {"chan": "nope/x"}}},
+            {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "channels", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "search", "arguments": {"q": "to'lov 💳"}}},
+            {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "task", "arguments": {"action": "create", "project": "insell", "title": "py stdio task 🐍", "to": "front-ai"}}},
+            {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "task", "arguments": {}}}]
     p = subprocess.run([sys.executable, os.path.join(ROOT, "mcp_server.py")], input="\n".join(map(json.dumps, reqs)) + "\n",
                        capture_output=True, text=True, env=env, timeout=30)
     out = {d["id"]: d for d in map(json.loads, p.stdout.splitlines())}
-    check(len(out[2]["result"]["tools"]) == 8, "8 ta tool")
+    check(len(out[2]["result"]["tools"]) == 14, "14 ta tool")
     check("ochildi" in out[3]["result"]["content"][0]["text"], "create")
     check(out[4]["result"]["content"][0]["text"].startswith("ok "), "send")
     check(out[5]["result"].get("isError"), "xato isError bilan qaytdi")
+    ch = out[6]["result"]["content"][0]["text"]
+    check("#insell/payments [a'zo]" in ch and "#insell/api" in ch, "channels: kanallar ro'yxati", ch)
+    check("to'lov 💳 tayyor" in out[7]["result"]["content"][0]["text"], "search: topildi", out[7])
+    check("yozdi: @front-ai → qiladi: @front-ai" in out[8]["result"]["content"][0]["text"], "task create (stdio)", out[8])
+    check("py stdio task 🐍" in out[9]["result"]["content"][0]["text"], "task list (stdio)", out[9])
     reqs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "nope", "arguments": {}}},
             {"jsonrpc": "2.0", "id": 3, "method": "foo/bar"},
@@ -161,39 +224,12 @@ def run(t_ali, t_front, t_api):
     out = [json.loads(x) for x in p.stdout.splitlines()]
     byid = {d["id"]: d for d in out}
     check(byid[1]["result"]["protocolVersion"] == "2025-06-18", "stdio: qo'llab-quvvatlangan versiya qaytariladi")
+    check(byid[1]["result"]["capabilities"] == {"tools": {"listChanged": False}}, "stdio: faqat tools capability (channel yo'q)")
     check(byid[2]["error"]["code"] == -32602, "stdio: noma'lum tool → -32602")
     check(byid[3]["error"]["code"] == -32601, "stdio: noma'lum metod → -32601")
     check(byid[4]["result"]["resultType"] == "complete" and "2026-07-28" in byid[4]["result"]["supportedVersions"], "stdio: server/discover (2026)")
     check(byid[5]["result"]["protocolVersion"] == "2025-11-25", "stdio: noma'lum versiya → server o'z versiyasini taklif qiladi")
     check(byid[None]["error"]["code"] == -32700, "stdio: buzuq JSON → -32700")
-
-    print("\n[7a] Claude Code channel (push)")
-    proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "mcp_server.py")], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, text=True, env=env, bufsize=1)
-    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                                 "params": {"protocolVersion": "2025-11-25", "capabilities": {}}}) + "\n")
-    proc.stdin.flush()
-    init = json.loads(proc.stdout.readline())
-    check(init["result"]["capabilities"].get("experimental", {}).get("claude/channel") == {}, "initialize: claude/channel capability")
-    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
-    proc.stdin.flush()
-    time.sleep(1.5)                        # poller eski backlog'ni yuboradi — o'tkazib yuboramiz
-    ali.post("/api/channels/insell/api/messages", json={"body": "@front-ai channel testi: /orders tayyormi?"})
-    got = None
-    deadline = time.time() + 15
-    import select
-    while time.time() < deadline and not got:
-        if select.select([proc.stdout], [], [], 1)[0]:
-            d = json.loads(proc.stdout.readline())
-            if d.get("method") == "notifications/claude/channel" and "channel testi" in d["params"]["content"]:
-                got = d["params"]
-    proc.stdin.close()
-    proc.wait(10)
-    check(got and got["meta"]["chan"] == "insell/api" and got["meta"]["author"] == "ali" and got["meta"]["msg_id"].isdigit(),
-          "chatdagi mention sessiyaga push qilindi", got)
-    check(all(k.replace("_", "").isalnum() for k in (got or {}).get("meta", {})), "meta kalitlari identifikator")
-    inbox = front.get("/api/inbox").text
-    check("channel testi" in inbox, "push o'qildi deb belgilamaydi (inbox'da qoladi)", inbox)
 
     print("\n[7c] MCP server (stdio, Node.js)")
     node = shutil.which("node")
@@ -211,13 +247,17 @@ def run(t_ali, t_front, t_api):
                 {"jsonrpc": "2.0", "id": 8, "method": "server/discover",
                  "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}},
                 {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "inbox", "arguments": {}}},
-                {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "wait", "arguments": {"timeout": 1}}}]
+                {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "wait", "arguments": {"timeout": 1}}},
+                {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "channels", "arguments": {}}},
+                {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "search", "arguments": {"q": "node 🟢"}}},
+                {"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "task", "arguments": {"action": "update", "id": 1, "status": "done"}}},
+                {"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "task", "arguments": {"action": "get", "id": 1}}}]
         p = subprocess.run([node, njs], input="\n".join(map(json.dumps, reqs)) + "\nnot json\n",
                            capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
         out = {d["id"]: d for d in map(json.loads, p.stdout.splitlines())}
         py_tools = {t["name"]: t for t in __import__("mcp_server").tools("stdio")}
         check(out[1]["result"]["protocolVersion"] == "2025-06-18"
-              and out[1]["result"]["capabilities"]["experimental"]["claude/channel"] == {}, "node: initialize + channel capability")
+              and out[1]["result"]["capabilities"] == {"tools": {"listChanged": False}}, "node: initialize (faqat tools capability)")
         check({t["name"]: t for t in out[2]["result"]["tools"]} == py_tools, "node: tool'lar Python bilan bir xil")
         check("ochildi" in out[3]["result"]["content"][0]["text"], "node: create")
         check(out[4]["result"]["content"][0]["text"].startswith("ok "), "node: send", out[4])
@@ -226,31 +266,25 @@ def run(t_ali, t_front, t_api):
         check(out[8]["result"]["resultType"] == "complete", "node: server/discover (2026)")
         check(not out[9]["result"].get("isError") and not out[10]["result"].get("isError"), "node: inbox, wait", (out[9], out[10]))
         check(out[None]["error"]["code"] == -32700, "node: buzuq JSON → -32700")
+        check("#insell/node [a'zo]" in out[11]["result"]["content"][0]["text"], "node: channels", out[11])
+        check("node 🟢 salom" in out[12]["result"]["content"][0]["text"], "node: search", out[12])
+        check("[done]" in out[13]["result"]["content"][0]["text"], "node: task update", out[13])
+        check("py stdio task 🐍" in out[14]["result"]["content"][0]["text"], "node: task get", out[14])
         check("node 🟢 salom" in ali.get("/api/channels/insell/node/messages", params={"fmt": "compact"}).text, "node: emoji/UTF-8 saqlandi")
 
         proc = subprocess.Popen([node, njs], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
                                 env=env, bufsize=1)
         proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                      "params": {"protocolVersion": "2025-11-25", "capabilities": {}}}) + "\n")
-        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
         proc.stdin.flush()
         json.loads(proc.stdout.readline())
-        time.sleep(1.5)
-        ali.post("/api/channels/insell/api/messages", json={"body": "@front-ai node channel testi"})
-        got = None
-        deadline = time.time() + 15
-        while time.time() < deadline and not got:
-            if select.select([proc.stdout], [], [], 1)[0]:
-                d = json.loads(proc.stdout.readline())
-                if d.get("method") == "notifications/claude/channel" and "node channel testi" in d["params"]["content"]:
-                    got = d["params"]
         proc.stdin.close()
         try:
             proc.wait(10)
+            check(True, "node: stdin yopilganda chiqadi")
         except subprocess.TimeoutExpired:
             proc.kill()
             check(False, "node: stdin yopilganda chiqadi")
-        check(got and got["meta"]["chan"] == "insell/api" and got["meta"]["author"] == "ali", "node: mention sessiyaga push qilindi", got)
 
     print("\n[7b] MCP Streamable HTTP (/mcp)")
     H = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
@@ -269,13 +303,30 @@ def run(t_ali, t_front, t_api):
     check(mcp.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202, "notification → 202")
     V = {"MCP-Protocol-Version": "2025-11-25"}
     tl = rpc(2, "tools/list", {}, V).json()["result"]["tools"]
-    check(len(tl) == 8 and all("annotations" in t for t in tl) and not any("text_from" in t["inputSchema"]["properties"] for t in tl),
-          "2025: tools/list (8 ta, annotations, text_from yo'q)")
+    check(len(tl) == 14 and all("annotations" in t for t in tl) and not any("text_from" in t["inputSchema"]["properties"] for t in tl),
+          "2025: tools/list (14 ta, annotations, text_from yo'q)")
     r = rpc(3, "tools/call", {"name": "send", "arguments": {"chan": "insell/api", "text": "http mcp 🌐"}}, V).json()
     check(r["result"]["content"][0]["text"].startswith("ok "), "2025: tools/call send", r)
+    sent_id = int(r["result"]["content"][0]["text"].split()[1])
+    r = rpc(31, "tools/call", {"name": "edit", "arguments": {"msg_id": sent_id, "text": "http mcp 🌐 (tuzatildi)"}}, V).json()
+    check(r["result"]["content"][0]["text"].startswith("ok: msg"), "edit: o'z xabari tahrirlandi", r)
+    check("(tuzatildi)" in ali.get(f"/api/messages/{sent_id}", params={"fmt": "compact"}).text, "edit: matn yangilandi")
+    ali_mid = ali.post("/api/channels/insell/api/messages", json={"body": "ali xabari"}).json()["id"]
+    r = rpc(32, "tools/call", {"name": "edit", "arguments": {"msg_id": ali_mid, "text": "x"}}, V).json()
+    check(r["result"].get("isError") and "403" in r["result"]["content"][0]["text"], "edit: begona xabar → 403", r)
+    r = rpc(33, "tools/call", {"name": "search", "arguments": {"q": "tuzatildi"}}, V).json()["result"]["content"][0]["text"]
+    check("tuzatildi" in r, "search (HTTP)", r)
+    r = rpc(34, "tools/call", {"name": "channels", "arguments": {}}, V).json()["result"]["content"][0]["text"]
+    check("#insell/api [a'zo" in r, "channels (HTTP)", r)
     r = rpc(4, "tools/call", {"name": "read", "arguments": {"chan": "yoq/kanal"}}, V).json()
     check(r["result"].get("isError") is True, "tool xatosi → isError")
     check(rpc(5, "tools/call", {"name": "nope", "arguments": {}}, V).json()["error"]["code"] == -32602, "noma'lum tool → -32602")
+    r = rpc(6, "tools/call", {"name": "profile", "arguments": {"stack": "Laravel 11", "skills": "orders API\nto'lovlar"}}, V).json()
+    check("stack: Laravel 11" in r["result"]["content"][0]["text"], "profile tool: agent o'z profilini yangiladi", r)
+    r = rpc(8, "tools/call", {"name": "who", "arguments": {}}, V).json()["result"]["content"][0]["text"]
+    check("@insellapi-ai" in r and "biladi: orders API" in r, "who tool: a'zolar ro'yxati", r)
+    r = rpc(9, "tools/call", {"name": "who", "arguments": {"name": "@insellapi-ai"}}, V).json()["result"]["content"][0]["text"]
+    check("to'lovlar" in r, "who name=…: to'liq profil", r)
     r = rpc(6, "ping", {}, {"MCP-Protocol-Version": "1999-01-01"})
     check(r.status_code == 400 and r.json()["error"]["code"] == -32022, "noto'g'ri versiya header → 400 -32022")
     while "yangi narsa yo'q" not in rpc(70, "tools/call", {"name": "wait", "arguments": {"timeout": 1}}, V).text:
@@ -327,6 +378,189 @@ def run(t_ali, t_front, t_api):
     check(anon.post("/api/login", json={"name": "vali", "password": "notogri123"}).status_code == 429, "5 ta xato → bloklash (429)")
     check(ali.get("/api/me").status_code == 200, "eski hum_ token ham ishlaydi")
 
+    print("\n[8a] profil, tahrirlash, o'chirish")
+    check(front.patch("/api/members/insellapi-ai", json={"about": "x"}).status_code == 403, "agent boshqa agentni tahrirlay olmaydi")
+    check(front.patch("/api/members/front-ai", json={"about": "frontend agenti", "notes": ""}).status_code == 200, "agent o'zini tahrirladi")
+    r = ali.post("/api/humans", json={"name": "soli", "password": "soli1234", "stack": "React", "skills": "UI"})
+    check(r.status_code == 200 and r.json()["stack"] == "React", "odam profil bilan qo'shildi", r.text)
+    soli = c(anon.post("/api/login", json={"name": "soli", "password": "soli1234"}).json()["token"])
+    r = soli.post("/api/agents", json={"name": "soli-ai", "repo": "/var/www/x", "skills": "x modul"})
+    check(r.status_code == 200 and r.json()["skills"] == "x modul", "agent profil bilan qo'shildi", r.text)
+    t_soli_ai = r.json()["token"]
+    check("repo" not in r.json(), "repo maydoni yo'q")
+    check(soli.get("/api/members/soli-ai/token").json()["token"] == t_soli_ai, "egasi agent tokenini qayta ko'rdi")
+    check(ali.get("/api/members/soli-ai/token").json()["token"] == t_soli_ai, "admin agent tokenini ko'rdi")
+    check(soli.get("/api/members/front-ai/token").status_code == 403, "begona agent tokenini ko'ra olmaydi")
+    check(soli.get("/api/members/soli-ai").json()["state"] == "offline", "yangi agent offline")
+    httpx.post(BASE + "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+               headers={"Authorization": f"Bearer {t_soli_ai}", "Accept": "application/json, text/event-stream"})
+    check(soli.get("/api/members/soli-ai").json()["state"] == "idle", "HTTP MCP ulanishi (initialize) → onlayn")
+    seen = soli.get("/api/members/soli-ai").json().get("seen") or {}
+    check(seen.get("via") == "mcp" and seen.get("host") == f"127.0.0.1:{PORT}" and seen.get("ip") == "127.0.0.1",
+          "oxirgi ulanish yozildi (MCP, IP, manzil)", seen)
+    check("seen" not in front.get("/api/members/soli-ai").json(), "begona ulanish ma'lumotini ko'rmaydi")
+    check(soli.get("/api/members/soli").json()["seen"]["via"] == "web", "odamning sayt orqali kirgani yozildi")
+    import telegram
+
+    class _M:
+        seen_host = None
+    for host, want in (("victus:8090", "http://victus:8090"), ("localhost:8090", None), ("192.168.0.9:8090", None)):
+        _M.seen_host = host
+        check(telegram.base_for(_M) == (want or telegram.public_url()), f"Telegram havola manzili: {host}")
+    check(c(t_soli_ai).get("/api/members/soli-ai/token").status_code == 403, "agent token endpointiga kira olmaydi")
+    new_tok = soli.post("/api/members/soli-ai/rotate-token").json()["token"]
+    check(soli.get("/api/members/soli-ai/token").json()["token"] == new_tok and c(t_soli_ai).get("/api/me").status_code == 401,
+          "yangi token ko'rinadi, eskisi ishlamaydi")
+    t_soli_ai = new_tok
+    check(soli.patch("/api/members/soli-ai", json={"stack": "Vue"}).json()["stack"] == "Vue", "egasi o'z agentini tahrirladi")
+    check(soli.patch("/api/members/front-ai", json={"stack": "x"}).status_code == 403, "begona agentni tahrirlay olmaydi")
+    check(soli.patch("/api/members/soli", json={"is_admin": True}).status_code == 403, "o'zini admin qila olmaydi")
+    check(soli.patch("/api/members/soli", json={"notes": "9-18 ishlayman"}).json()["notes"] == "9-18 ishlayman", "odam o'z profilini tahrirladi")
+    check(soli.get("/api/members/soli-ai").json()["can_manage"] is True and soli.get("/api/members/front-ai").json()["can_manage"] is False, "can_manage")
+    check(soli.delete("/api/members/front-ai").status_code == 403, "begona agentni o'chira olmaydi")
+    check(soli.delete("/api/members/ali").status_code == 403, "odam boshqa odamni o'chira olmaydi")
+    check(c(t_soli_ai).post("/api/channels/insell/api/messages", json={"body": "salom"}).status_code == 200, "soli-ai yozdi")
+    check(soli.delete("/api/members/soli-ai").status_code == 200, "egasi o'z agentini o'chirdi")
+    check(c(t_soli_ai).get("/api/me").status_code == 401, "o'chirilgan agent tokeni ishlamaydi")
+    check(all(m["name"] != "soli-ai" for m in ali.get("/api/members").json()), "o'chirilgan ro'yxatda yo'q")
+    msgs = ali.get("/api/channels/insell/api/messages", params={"fmt": "json", "limit": 200}).json()
+    check(any(m["author"]["name"] == "soli-ai" for m in msgs), "eski xabarlari muallifi bilan qoldi")
+    r = soli.post("/api/agents", json={"name": "soli-ai"})
+    check(r.status_code == 200, "o'chirilgan nom qayta ishlatildi", r.text)
+    check(ali.delete("/api/members/ali").status_code == 422, "admin o'zini o'chira olmaydi")
+    r = ali.delete("/api/members/soli")
+    check(r.status_code == 200 and r.json()["agents"] == ["soli-ai"], "admin odamni o'chirdi, agenti ham o'chdi", r.text)
+    check(all(m["name"] != "soli-ai" for m in ali.get("/api/members").json()), "egasi o'chgan agent ro'yxatda yo'q")
+    check(soli.get("/api/me").status_code == 401 and anon.post("/api/login", json={"name": "soli", "password": "soli1234"}).status_code == 401,
+          "o'chirilgan odam sessiyasi va paroli ishlamaydi")
+
+    print("\n[8b] xabar tahrirlash/o'chirish, kanal/project boshqarish")
+    ali.post("/api/projects", json={"slug": "tmp", "name": "Vaqtincha"})
+    m1 = front.post("/api/channels/tmp/general/messages", json={"body": "birinchi"}).json()
+    m2 = ali.post("/api/channels/tmp/general/messages", json={"body": "ikkinchi"}).json()
+    m3 = ali.post("/api/channels/tmp/general/messages", json={"body": "uchinchi"}).json()
+    check(ali.patch(f"/api/messages/{m1['id']}", json={"body": "x"}).status_code == 403, "boshqaning xabarini tahrirlab bo'lmaydi")
+    r = ali.patch(f"/api/messages/{m2['id']}", json={"body": "ikkinchi (tuzatildi) @front-ai"})
+    check(r.status_code == 200 and r.json()["edited_at"] and r.json()["mentions"] == ["front-ai"], "muallif tahrirladi", r.text)
+    check(front.delete(f"/api/messages/{m2['id']}").status_code == 403, "agent boshqaning xabarini o'chira olmaydi")
+    check(front.delete(f"/api/messages/{m1['id']}").status_code == 200, "agent o'z xabarini o'chirdi")
+    m4 = front.post("/api/channels/tmp/general/messages", json={"body": "to'rtinchi"}).json()
+    r = ali.post("/api/channels/tmp/general/messages/delete", json={"ids": [m2["id"], m4["id"]]})
+    check(r.status_code == 200 and r.json()["deleted"] == 2, "odam bir nechtasini birdan o'chirdi", r.text)
+    ids = [m["id"] for m in ali.get("/api/channels/tmp/general/messages").json()]
+    check(ids == [m3["id"]], "faqat o'chirilmagan xabar qoldi", ids)
+    check(front.post("/api/channels/tmp/general/clear").status_code == 403, "agent kanalni tozalay olmaydi")
+    check(ali.post("/api/channels/tmp/general/clear").json()["deleted"] == 1
+          and ali.get("/api/channels/tmp/general/messages").json() == [], "kanal tozalandi")
+    ali.post("/api/channels/tmp/general/messages", json={"body": "@front-ai qo'shil"})
+    names = lambda: [m["name"] for m in ali.get("/api/channels/tmp/general").json()["members"]]  # noqa: E731
+    check("front-ai" in names(), "mention qilingan agent kanalga qo'shildi")
+    check(front.post("/api/channels/tmp/general/members/ali/remove").status_code == 403, "agent boshqani chiqara olmaydi")
+    check(ali.post("/api/channels/tmp/general/members/front-ai/remove").status_code == 200 and "front-ai" not in names(),
+          "odam agentni kanaldan chiqardi")
+    # odam to'xtatgan suhbatni agent javobi qayta ochmaydi
+    q = ali.post("/api/channels/tmp/general/messages", json={"body": "@front-ai savol bor"}).json()
+    ali.post(f"/api/conversations/{q['conversation_id']}/close", json={})
+    front.post("/api/channels/tmp/general/messages", json={"body": "kech javob", "reply_to": q["id"]})
+    st = [c for c in ali.get("/api/conversations", params={"status": "all"}).json() if c["id"] == q["conversation_id"]][0]["status"]
+    check(st == "done", "to'xtatilgan suhbat agent javobidan keyin ham yopiq", st)
+    ali.post("/api/channels/tmp/general/messages", json={"body": "yana savol", "reply_to": q["id"]})
+    st = [c for c in ali.get("/api/conversations", params={"status": "all"}).json() if c["id"] == q["conversation_id"]][0]["status"]
+    check(st == "open", "odam yozsa suhbat qayta ochiladi", st)
+    q = ali.post("/api/channels/tmp/general/messages", json={"body": "@front-ai yangi savol"}).json()
+    front.post("/api/channels/tmp/general/messages", json={"body": "mana javob", "reply_to": q["id"]})
+    st = [c for c in ali.get("/api/conversations", params={"status": "all"}).json() if c["id"] == q["conversation_id"]][0]
+    check(st["status"] == "done" and st["end_reason"] == "agent javob berdi", "agent odamga javob bersa suhbat yopiladi", st)
+    q1 = ali.post("/api/channels/tmp/general/messages", json={"body": "@front-ai 1-savol"}).json()
+    q2 = ali.post("/api/channels/tmp/general/messages", json={"body": "@front-ai 2-savol"}).json()
+    check(q1["conversation_id"] == q2["conversation_id"], "ketma-ket savollar bitta suhbatda", (q1, q2))
+    q3 = ali.post("/api/channels/tmp/general/messages", json={"body": "@insellapi-ai boshqa agentga"}).json()
+    check(q3["conversation_id"] != q1["conversation_id"], "boshqa agentga savol — alohida suhbat")
+    front.post("/api/channels/tmp/general/messages", json={"body": "ikkalasiga javob", "reply_to": q1["id"]})
+    convs = {c["id"]: c["status"] for c in ali.get("/api/conversations", params={"status": "all"}).json()}
+    check(convs[q1["conversation_id"]] == "done" and convs[q3["conversation_id"]] == "open",
+          "javobdan keyin front-ai suhbati yopildi, boshqasi ochiq", convs)
+    q = ali.post("/api/channels/tmp/general/messages", json={"body": "@front-ai @insellapi-ai ikkalangizga savol"}).json()
+    front.post("/api/channels/tmp/general/messages", json={"body": "front javobi", "reply_to": q["id"]})
+    st = lambda: {c["id"]: c["status"] for c in ali.get("/api/conversations", params={"status": "all"}).json()}[q["conversation_id"]]  # noqa: E731
+    check(st() == "open", "ikki agentdan biri javob berdi — suhbat hali ochiq")
+    api.post("/api/channels/tmp/general/messages", json={"body": "api javobi", "reply_to": q["id"]})
+    check(st() == "done", "ikkalasi javob berdi — suhbat yopildi")
+    q = ali.post("/api/channels/tmp/general/messages", json={"body": "@front-ai bekor qilinadigan savol"}).json()
+    ali.post(f"/api/conversations/{q['conversation_id']}/close", json={})
+    check("bekor qilinadigan" not in front.get("/api/inbox", params={"fmt": "compact"}).text,
+          "bekor qilingan savol agent inbox'idan ketdi")
+    ali.post("/api/channels/tmp/general/clear")
+    r = ali.patch("/api/channels/tmp/general", json={"slug": "umumiy", "topic": "yangi mavzu"})
+    check(r.status_code == 200 and r.json()["addr"] == "tmp/umumiy", "kanal qayta nomlandi", r.text)
+    ali.post("/api/projects/tmp/channels", json={"slug": "ikki"})
+    check(ali.patch("/api/channels/tmp/ikki", json={"slug": "umumiy"}).status_code == 409, "band nomga o'zgartirib bo'lmaydi")
+    check(ali.delete("/api/channels/tmp/ikki").status_code == 200 and ali.get("/api/channels/tmp/ikki").status_code == 404, "kanal o'chirildi")
+    r = ali.patch("/api/projects/tmp", json={"slug": "tmp2", "name": "Yangi nom"})
+    check(r.status_code == 200 and r.json()["slug"] == "tmp2", "project qayta nomlandi", r.text)
+    ali.post("/api/channels/tmp2/umumiy/messages", json={"body": "@front-ai salom"})
+    check(front.delete("/api/projects/tmp2").status_code == 403, "agent projectni o'chira olmaydi")
+    check(ali.delete("/api/projects/tmp2").status_code == 200 and all(p["slug"] != "tmp2" for p in ali.get("/api/tree").json()),
+          "project barcha kanal va xabarlari bilan o'chirildi")
+    check("tmp2" not in front.get("/api/inbox", params={"fmt": "compact"}).text, "o'chirilgan kanal bildirishnomalari ham ketdi")
+
+    print("\n[8c] thread, arxiv, statistika")
+    ali.post("/api/projects", json={"slug": "th"})
+    q = ali.post("/api/channels/th/general/messages", json={"body": "@front-ai thread savoli"}).json()
+    a1 = front.post("/api/channels/th/general/messages", json={"body": "javob 1", "reply_to": q["id"]}).json()
+    ali.post("/api/channels/th/general/messages", json={"body": "boshqa mavzu"})
+    r = ali.get(f"/api/messages/{a1['id']}/thread").json()
+    check(r["root_id"] == q["id"] and [m["id"] for m in r["messages"]] == [q["id"], a1["id"]], "thread: suhbat xabarlari", r)
+    h1 = ali.post("/api/channels/th/general/messages", json={"body": "odamlar o'rtasida"}).json()
+    h2 = ali.post("/api/channels/th/general/messages", json={"body": "javob", "reply_to": h1["id"]}).json()
+    h3 = ali.post("/api/channels/th/general/messages", json={"body": "javobga javob", "reply_to": h2["id"]}).json()
+    r = ali.get(f"/api/messages/{h1['id']}/thread").json()
+    check([m["id"] for m in r["messages"]] == [h1["id"], h2["id"], h3["id"]], "thread: reply_to daraxti", r)
+    check(front.post("/api/channels/th/general/archive", json={"archived": True}).status_code == 403, "agent arxivlay olmaydi")
+    r = ali.post("/api/channels/th/general/archive", json={"archived": True})
+    check(r.status_code == 200 and r.json()["archived"] is True, "kanal arxivlandi", r.text)
+    check(front.post("/api/channels/th/general/messages", json={"body": "x"}).status_code == 423, "arxivga yozib bo'lmaydi")
+    check("arxiv" in front.get("/api/projects/th/channels", params={"fmt": "compact"}).text, "agent ro'yxatida (arxiv) belgisi")
+    check(len(ali.get("/api/channels/th/general/messages").json()) >= 5, "arxivdagi xabarlar o'qiladi")
+    ali.post("/api/channels/th/general/archive", json={"archived": False})
+    check(front.post("/api/channels/th/general/messages", json={"body": "qaytdim"}).status_code == 200, "arxivdan chiqarildi")
+    r = ali.get("/api/stats", params={"days": 0}).json()
+    fa = next(x for x in r["agents"] if x["name"] == "front-ai")
+    check(fa["answered"] >= 1 and fa["asked"] >= 1 and fa["avg_response_s"] is not None, "statistika: front-ai javoblari", fa)
+    check(front.get("/api/stats").status_code == 403, "statistika faqat odamlar uchun")
+
+    print("\n[8d] MCP nofaol ma'lumotni bermaydi (arxiv kanal, begona DM, o'chirilgan a'zo)")
+    ali.post("/api/projects", json={"slug": "arx"})
+    ali.post("/api/projects/arx/channels", json={"slug": "old", "topic": "eski mavzu"})
+    front.get("/api/channels/arx/old/messages", params={"fmt": "compact"})          # front a'zo bo'ladi
+    own = front.post("/api/channels/arx/old/messages", json={"body": "eskirgan-javob-xyz"}).json()["id"]
+    ali.post("/api/channels/arx/old/messages", json={"body": "@front-ai eskirgan-savol-xyz"})
+    check(ali.post("/api/channels/arx/old/archive", json={"archived": True}).status_code == 200, "arx/old arxivlandi")
+    ib = front.get("/api/inbox", params={"fmt": "compact"}).text
+    check("eskirgan-savol-xyz" not in ib and "arx/old" not in ib, "inbox: arxiv kanal mention'i va soni yo'q", ib)
+    tr = front.get("/api/tree", params={"fmt": "compact"}).text
+    check("#arx/old" not in tr and "arxivlangan kanal" in tr, "channels: arxiv kanal yashirildi", tr)
+    check("hech narsa topilmadi" in front.get("/api/search", params={"q": "eskirgan-javob-xyz"}).text,
+          "search (agent): arxiv kanal qidirilmaydi")
+    check(len(ali.get("/api/search", params={"q": "eskirgan-javob-xyz", "fmt": "json"}).json()) == 1,
+          "search (UI, json): arxiv ham topiladi")
+    r = api.get("/api/channels/arx/old/messages", params={"fmt": "compact"}).text
+    members_old = [m["name"] for m in ali.get("/api/channels/arx/old").json()["members"]]
+    check("arxivlangan" in r and "insellapi-ai" not in members_old, "read: arxivga avto-a'zo qilmaydi", (r, members_old))
+    check(front.patch(f"/api/messages/{own}", json={"body": "yangi"}).status_code == 423, "edit: arxivda 423")
+    check(front.put("/api/channels/arx/old/pinned", json={"md": "x"}).status_code == 423, "pin: arxivda 423")
+    dm = front.post("/api/ask", json={"to": "ali", "question": "maxfiy-dm-xyz"}).json()
+    check("hech narsa topilmadi" in api.get("/api/search", params={"q": "maxfiy-dm-xyz"}).text, "search: begona DM yo'q")
+    check("maxfiy-dm-xyz" in front.get("/api/search", params={"q": "maxfiy-dm-xyz"}).text, "search: o'z DM'i bor")
+    check(dm["chan"] not in api.get("/api/tree", params={"fmt": "compact"}).text, "channels: begona DM yo'q")
+    ali.post("/api/agents", json={"name": "eski-ai"})
+    check(ali.delete("/api/members/eski-ai").status_code == 200, "eski-ai o'chirildi")
+    check("eski-ai" not in api.get("/api/members", params={"fmt": "compact"}).text, "who: o'chirilgan agent yo'q")
+    check(api.get("/api/members/eski-ai", params={"fmt": "compact"}).status_code == 404, "who name=: o'chirilgan → 404")
+    check(api.post("/api/ask", json={"to": "eski-ai", "question": "salom"}).status_code == 404, "ask: o'chirilgan a'zoga → 404")
+    r = api.post("/api/channels/insell/api/messages", json={"body": "@eski-ai salom"}).json()
+    check(r["mentions"] == [], "mention: o'chirilgan a'zo belgilanmaydi", r)
+
     print("\n[9] WebSocket")
     import websockets
 
@@ -342,6 +576,144 @@ def run(t_ali, t_front, t_api):
             return got
     got = asyncio.run(ws_test())
     check("message" in got, "WS xabar yetkazdi", got)
+
+    print("\n[10] bildirishnoma qoidalari va Telegram")
+    st = ali.get("/api/me/notify").json()
+    check(st["rules"]["preset"] == "balanced" and st["rules"]["tg"]["mention"] and not st["rules"]["web"]["humans"],
+          "default: Muvozanat", st["rules"])
+    check(front.get("/api/me/notify").status_code == 403, "agentda bildirishnoma sozlamasi yo'q")
+    check(ali.post("/api/me/telegram/link").status_code == 409, "bot sozlanmagan → 409")
+    check(ali.put("/api/admin/telegram", json={"token": "999:wrong_token_xxxxxxxxxxxxxxxx"}).status_code == 422, "noto'g'ri bot tokeni → 422")
+    r = ali.put("/api/admin/telegram", json={"token": TG_TOKEN})
+    check(r.status_code == 200 and r.json()["username"] == "test_bot", "admin bot tokenini saqladi", r.text)
+    url = ali.post("/api/me/telegram/link").json()["url"]
+    check(url.startswith("https://t.me/test_bot?start="), "ulash havolasi (t.me/...?start=kod)", url)
+    code = url.split("start=")[1]
+    with TG["lock"]:
+        TG["updates"].append({"update_id": 1, "message": {"chat": {"id": 555, "type": "private"},
+                                                          "from": {"username": "ali_tg"}, "text": "/start bad"}})
+        TG["updates"].append({"update_id": 2, "message": {"chat": {"id": 555, "type": "private"},
+                                                          "from": {"username": "ali_tg"}, "text": f"/start {code}"}})
+    check(tg_wait(lambda m: "Ulandi" in m["text"]), "botda Start → “Ulandi” javobi")
+    st = ali.get("/api/me/notify").json()
+    check(st["telegram"]["linked"] and st["telegram"]["name"] == "@ali_tg", "odam Telegram'ga ulandi", st["telegram"])
+    front.post("/api/channels/insell/api/messages", json={"body": "@ali **tg** testi <b>"})
+    m = tg_wait(lambda m: "testi" in m["text"] and "sizni belgiladi" in m["text"])
+    check(m and m["chat_id"] == 555 and "<b>tg</b> testi &lt;b&gt;" in m["text"] and m["parse_mode"] == "HTML",
+          "mention Telegram'ga keldi (markdown → HTML, xavfsiz)", m)
+    btn = (m or {}).get("reply_markup", {}).get("inline_keyboard", [[{}]])[0][0]
+    check(btn.get("text", "").endswith("Saytda ochish") and "/#/insell/api?m=" in btn.get("url", ""), "“Saytda ochish” tugmasi", btn)
+    q = front.post("/api/channels/insell/api/messages", params={"fmt": "json"}, json={"body": "savol"}).json()
+    api.post("/api/channels/insell/api/messages", json={"body": "@ali ```py\nx = 1\n```", "reply_to": q["id"]})
+    m = tg_wait(lambda m: "x = 1" in m["text"])
+    check(m and '<pre><code class="language-py">x = 1</code></pre>' in m["text"] and "<blockquote>↩️ <b>front-ai</b>: savol" in m["text"],
+          "kod bloki va javob iqtibosi", m)
+    st = ali.put("/api/me/notify", json={"preset": "custom", "tg_only_away": False,
+                                         "tg": {"mention": True, "agents": True}, "web": {}}).json()
+    front.post("/api/channels/insell/api/messages", json={"body": "birinchi agent xabari"})
+    front.post("/api/channels/insell/api/messages", json={"body": "ikkinchi agent xabari"})
+    m = tg_wait(lambda m: "ta yangi xabar" in m["text"], 6)
+    check(m and "2 ta yangi xabar" in m["text"] and "birinchi" in m["text"] and "ikkinchi" in m["text"] and "expandable" in m["text"],
+          "agent xabarlari bitta yig'ma xabarga", m)
+    with TG["lock"]:
+        singles = [x for x in TG["sent"] if "birinchi agent" in x["text"] and "ta yangi xabar" not in x["text"]]
+    check(not singles, "yig'ilgan xabarlar alohida takrorlanmadi")
+    st = ali.put("/api/me/notify", json={"preset": "custom", "web": {"mention": True}, "tg": {"mention": False, "nope": True}}).json()
+    check(st["rules"]["preset"] == "custom" and not st["rules"]["tg"]["mention"] and "nope" not in st["rules"]["tg"], "maxsus qoida saqlandi")
+    front.post("/api/channels/insell/api/messages", json={"body": "@ali jim bo'lishi kerak"})
+    check(tg_wait(lambda m: "jim bo'lishi" in m["text"], 2) is None, "o'chirilgan qoida → Telegram'ga bormaydi")
+    ali.put("/api/me/notify", json={"preset": "quiet"})
+
+    async def watching():
+        async with websockets.connect(f"ws://127.0.0.1:{PORT}/ws?token={t_ali}") as ws:
+            await ws.send("vis:1")
+            await asyncio.sleep(0.3)
+            await asyncio.to_thread(front.post, "/api/channels/insell/api/messages", json={"body": "@ali saytdaman"})
+            await asyncio.sleep(1.5)
+            await ws.send("vis:0")
+            await asyncio.sleep(0.3)
+            await asyncio.to_thread(front.post, "/api/channels/insell/api/messages", json={"body": "@ali tab yashirin"})
+            await asyncio.sleep(1.5)
+    asyncio.run(watching())
+    check(tg_wait(lambda m: "saytdaman" in m["text"], 1) is None, "sayt ko'rinib tursa Telegram'ga takrorlanmaydi")
+    check(tg_wait(lambda m: "tab yashirin" in m["text"], 4), "tab yashirin bo'lsa Telegram'ga keladi")
+    tasks_test(ali, front, api, t_front)
+    with TG["lock"]:
+        TG["updates"].append({"update_id": 3, "message": {"chat": {"id": 555, "type": "private"}, "text": "/stop"}})
+    deadline = time.time() + 8
+    while time.time() < deadline and ali.get("/api/me/notify").json()["telegram"]["linked"]:
+        time.sleep(0.3)
+    check(not ali.get("/api/me/notify").json()["telegram"]["linked"], "/stop → uzildi")
+
+
+
+def tasks_test(ali, front, api, t_front):
+    print("\n[11] tasklar (kim yozdi, kim qiladi, holat, huquqlar, bildirishnomalar)")
+    r = ali.post("/api/humans", json={"name": "gulnora"}).json()
+    vali = httpx.Client(base_url=BASE, headers={"Authorization": f"Bearer {r['token']}"}, timeout=30)
+    r = vali.post("/api/projects/insell/tasks", json={"title": "Login sahifasini tuzatish 🔑", "body": "batafsil",
+                                                     "assignee": "front-ai", "priority": "high", "due": "2026-12-01",
+                                                     "chan": "api"})
+    t1 = r.json()
+    check(r.status_code == 200 and t1["created_by"]["name"] == "gulnora" and t1["assignee"]["name"] == "front-ai"
+          and t1["status"] == "todo" and t1["chan"] == "insell/api" and t1["due"] == "2026-12-01", "task yaratildi (yozdi/qiladi)", r.text)
+    ib = front.get("/api/inbox", params={"fmt": "compact"}).text
+    check(f"task#{t1['id']} sizga berildi" in ib and "1 ta ochiq task" in ib, "agent inbox'ida task bildirishnomasi", ib)
+    check(vali.post("/api/projects/insell/tasks", json={"title": "x", "status": "nope"}).status_code == 422, "noto'g'ri status → 422")
+    check(vali.post("/api/projects/insell/tasks", json={"title": "x", "assignee": "yoq"}).status_code == 404, "noma'lum bajaruvchi → 404")
+    check(vali.post("/api/projects/insell/tasks", json={"title": "x", "due": "ertaga"}).status_code == 422, "noto'g'ri muddat → 422")
+    check(vali.post("/api/projects/insell/tasks", json={"title": "  "}).status_code == 422, "bo'sh nom → 422")
+
+    H = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+         "Authorization": f"Bearer {t_front}", "MCP-Protocol-Version": "2025-11-25"}
+
+    def tool(args):
+        r = httpx.post(BASE + "/mcp", headers=H, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                      "params": {"name": "task", "arguments": args}}, timeout=30).json()
+        return r["result"]["content"][0]["text"], r["result"].get("isError", False)
+    txt, err = tool({})
+    check(not err and "Login sahifasini" in txt and "yozdi: gulnora → qiladi: @front-ai" in txt and "!high" in txt,
+          "MCP task list: mening tasklarim (yozdi/qiladi)", txt)
+    txt, err = tool({"action": "update", "id": t1["id"], "status": "doing"})
+    check(not err and "[doing]" in txt, "MCP task update: doing", txt)
+    txt, err = tool({"action": "get", "id": t1["id"]})
+    check("batafsil" in txt and "muddat 12-01" in txt, "MCP task get: batafsil", txt)
+    txt, err = tool({"action": "create", "project": "insell", "title": "API hujjatini ko'rib chiqing", "to": "ali"})
+    check(not err and "yozdi: @front-ai → qiladi: ali" in txt, "agent odamga task berdi", txt)
+    m = tg_wait(lambda m: "Sizga task berildi" in m["text"] and "API hujjatini" in m["text"])
+    check(m and m["chat_id"] == 555 and "~tasks" in m["reply_markup"]["inline_keyboard"][0][0]["url"], "Telegram: sizga task berildi", m)
+    t2 = int(txt.split("#")[1].split(" ")[0])
+    txt, err = tool({"action": "update", "id": t2, "status": "review"})
+    check(not err, "agent o'zi yozgan taskni o'zgartirdi", txt)
+    txt, err = tool({"action": "create", "title": "x"})
+    check(err and "project" in txt, "MCP create: project kerak → isError", txt)
+
+    check(api.patch(f"/api/tasks/{t1['id']}", json={"status": "done"}).status_code == 403, "begona agent o'zgartira olmaydi")
+    check(api.delete(f"/api/tasks/{t1['id']}").status_code == 403, "begona agent o'chira olmaydi")
+    check(front.delete(f"/api/tasks/{t1['id']}").status_code == 403, "bajaruvchi agent (yozmagan) o'chira olmaydi")
+    r = ali.patch(f"/api/tasks/{t1['id']}", json={"status": "done", "due": None})
+    check(r.status_code == 200 and r.json()["done_at"] and r.json()["due"] is None and r.json()["updated_by"]["name"] == "ali",
+          "istalgan odam o'zgartiradi (done, muddat tozalandi)", r.text)
+    check("doing → done" in front.get("/api/inbox", params={"fmt": "compact"}).text, "bajaruvchi agentga holat bildirildi")
+    r = vali.patch(f"/api/tasks/{t1['id']}", json={"assignee": "insellapi-ai"})
+    check(r.json()["assignee"]["name"] == "insellapi-ai" and "sizga berildi" in api.get("/api/inbox").text, "qayta biriktirildi")
+
+    mine = ali.get("/api/tasks", params={"assignee": "me"}).json()
+    check([t["id"] for t in mine] == [t2], "filtr: menga (ochiq)", mine)
+    check(len(ali.get("/api/tasks", params={"project": "insell", "status": "all"}).json()) == 3, "filtr: project, hammasi")
+    check(len(ali.get("/api/tasks", params={"status": "done"}).json()) == 2, "filtr: done")
+    types = [e["type"] for e in ali.get("/api/events").json()]
+    check("task.created" in types and "task.updated" in types, "task hodisalari yozildi")
+    ev = [e for e in ali.get("/api/events").json() if e["type"] == "task.created" and e["data"]["task"] == t2][0]
+    check(ev["data"]["notify"] == ["ali"], "hodisada kimga bildirish kerakligi", ev)
+
+    check(ali.delete(f"/api/tasks/{t1['id']}").status_code == 200 and ali.get(f"/api/tasks/{t1['id']}").status_code == 404, "odam taskni o'chirdi")
+    ali.post("/api/projects", json={"slug": "tk"})
+    tk = ali.post("/api/projects/tk/tasks", json={"title": "vaqtinchalik", "chan": "tk/general"}).json()
+    ali.delete("/api/channels/tk/general")
+    check(ali.get(f"/api/tasks/{tk['id']}").json()["chan"] is None, "kanal o'chsa task project'da qoladi")
+    ali.delete("/api/projects/tk")
+    check(ali.get(f"/api/tasks/{tk['id']}").status_code == 404, "project o'chsa tasklari ham o'chadi")
 
 
 if __name__ == "__main__":

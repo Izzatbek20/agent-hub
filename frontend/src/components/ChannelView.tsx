@@ -1,32 +1,13 @@
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import type { ChannelRef, Message } from "@/lib/api"
+import { api, type ChannelRef, type Message } from "@/lib/api"
 import { useHub } from "@/lib/hub"
-import { Activity, Bot, Hash, Info, Menu } from "lucide-react"
+import { Activity, Archive, ArchiveRestore, Hash, Info, Menu, Trash2, X } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 import { Composer } from "./Composer"
+import { confirmAction } from "./Confirm"
 import { MessageList } from "./MessageList"
-
-export function TypingIndicator({ addr }: { addr: string }) {
-  const { typing } = useHub()
-  const list = typing[addr] ?? []
-  return (
-    <div className="h-5 px-4 text-xs text-muted-foreground">
-      {list.length > 0 && (
-        <span className="inline-flex items-center gap-1">
-          <Bot className="size-3.5 text-agent" />
-          <span className="font-medium text-agent">{list.map((t) => t.name).join(", ")}</span> javob yozmoqda
-          <span className="inline-flex gap-0.5">
-            <span className="typing-dot">•</span>
-            <span className="typing-dot">•</span>
-            <span className="typing-dot">•</span>
-          </span>
-        </span>
-      )}
-    </div>
-  )
-}
 
 export function ChannelView({
   channel,
@@ -41,6 +22,39 @@ export function ChannelView({
 }) {
   const { loadChannel, loadOlder, messages, markRead } = useHub()
   const [replyTo, setReplyTo] = useState<Message | null>(null)
+  // tanlash rejimi: bir nechta xabarni birdan o'chirish
+  const [selection, setSelection] = useState<Set<number> | null>(null)
+  const onSelect = useCallback((id: number) => {
+    setSelection((s) => {
+      const next = new Set(s ?? [])
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
+  useEffect(() => setSelection(null), [channel.id])
+  useEffect(() => {
+    if (!selection) return
+    const on = (e: KeyboardEvent) => e.key === "Escape" && setSelection(null)
+    window.addEventListener("keydown", on)
+    return () => window.removeEventListener("keydown", on)
+  }, [selection])
+  const deleteSelected = () => {
+    const ids = [...(selection ?? [])]
+    if (!ids.length) return
+    confirmAction({
+      title: `${ids.length} ta xabar o'chirilsinmi?`,
+      description: "Xabarlar hamma uchun o'chadi. Qaytarib bo'lmaydi.",
+      confirm: "O'chirish",
+      destructive: true,
+      action: async () => {
+        const r = await api.deleteMessages(channel.addr, ids)
+        toast.success(`${r.deleted} ta xabar o'chirildi`)
+        setSelection(null)
+      },
+    })
+  }
+  const selectAll = () => setSelection(new Set((msgs ?? []).map((m) => m.id)))
   const msgs = messages[channel.id]
   const lastId = msgs?.length ? msgs[msgs.length - 1].id : 0
 
@@ -99,9 +113,49 @@ export function ChannelView({
           <TooltipContent>Faollik va ochiq suhbatlar</TooltipContent>
         </Tooltip>
       </header>
-      <MessageList channelId={channel.id} addr={channel.addr} onReply={setReplyTo} onLoadOlder={older} />
-      <TypingIndicator addr={channel.addr} />
-      <Composer addr={channel.addr} replyTo={replyTo} clearReply={() => setReplyTo(null)} />
+      {selection && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-destructive/5 px-3 py-1.5 text-sm">
+          <span className="font-medium">{selection.size} ta tanlandi</span>
+          <span className="hidden text-xs text-muted-foreground sm:inline">— xabarlarni bosib belgilang</span>
+          <Button size="xs" variant="ghost" className="ml-auto" onClick={selectAll}>
+            Hammasini tanlash
+          </Button>
+          <Button size="xs" variant="destructive" disabled={!selection.size} onClick={deleteSelected}>
+            <Trash2 /> O'chirish
+          </Button>
+          <Button size="xs" variant="outline" onClick={() => setSelection(null)}>
+            <X /> Bekor
+          </Button>
+        </div>
+      )}
+      <MessageList
+        channelId={channel.id}
+        addr={channel.addr}
+        onReply={setReplyTo}
+        onLoadOlder={older}
+        selection={selection}
+        onSelect={onSelect}
+      />
+      {channel.archived ? (
+        <div className="flex items-center justify-center gap-3 border-t bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+          <Archive className="size-4" />
+          Bu kanal arxivlangan — faqat o'qish mumkin.
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              api
+                .archiveChannel(channel.addr, false)
+                .then(() => toast.success("Kanal arxivdan chiqarildi"))
+                .catch((e) => toast.error(e.message))
+            }
+          >
+            <ArchiveRestore /> Arxivdan chiqarish
+          </Button>
+        </div>
+      ) : (
+        <Composer addr={channel.addr} replyTo={replyTo} clearReply={() => setReplyTo(null)} />
+      )}
     </div>
   )
 }

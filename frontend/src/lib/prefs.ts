@@ -1,8 +1,3 @@
-import type { HubEvent, Member, ProjectNode } from "./api"
-
-export type NotifyPref = "all" | "mine" | "human"
-
-const KEY = "agenthub.notify"
 const THEME = "agenthub.theme"
 
 function read(key: string): string | null {
@@ -21,17 +16,6 @@ function write(key: string, v: string) {
 }
 
 export const prefs = {
-  notify: (): NotifyPref => (read(KEY) as NotifyPref) || "all",
-  setNotify: (v: NotifyPref) => write(KEY, v),
-  /** Muhim hodisa bo'yicha toast/bildirishnoma kerakmi */
-  wants(e: HubEvent, tree: ProjectNode[], _me: Member): boolean {
-    const p = prefs.notify()
-    if (p === "all") return true
-    if (p === "human") return e.type === "conv.needs_human"
-    // "mine": men a'zo bo'lgan kanallar projectlari
-    const mine = new Set(tree.filter((pr) => pr.channels.some((c) => c.joined)).map((pr) => pr.id))
-    return e.project_id == null || mine.has(e.project_id)
-  },
   theme: (): "light" | "dark" | "system" => (read(THEME) as "light" | "dark") || "system",
   setTheme: (v: "light" | "dark" | "system") => write(THEME, v),
 }

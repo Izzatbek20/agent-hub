@@ -1,4 +1,4 @@
-"""MCP server, hook'lar va responder uchun umumiy HTTP klient. Faqat stdlib.
+"""stdio MCP server uchun HTTP klient. Faqat stdlib.
 
 Sozlama tartibi: env (AGENTHUB_URL/TOKEN/AGENT) → $CLAUDE_PROJECT_DIR/.mcp.json (mcpServers.agenthub.env)
 → ./.mcp.json → ~/.config/agenthub.json

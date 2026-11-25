@@ -18,8 +18,15 @@ import {
   SettingsDialog,
 } from "./components/Dialogs"
 import { Login } from "./components/Login"
-import { RightPanel } from "./components/Panels"
+import { RightPanel, type PanelTab } from "./components/Panels"
+import { MemberProfileDialog } from "./components/MemberProfile"
+import { MessageViewer } from "./components/MessageBody"
+import { ConfirmHost } from "./components/Confirm"
+import { EditHost } from "./components/ChannelSettings"
+import { StatsDialog } from "./components/StatsDialog"
 import { Sidebar } from "./components/Sidebar"
+import { TasksView } from "./components/TasksView"
+import { TaskDialogHost } from "./components/TaskDialog"
 
 function useMedia(q: string) {
   const [m, setM] = useState(() => matchMedia(q).matches)
@@ -36,17 +43,33 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
   const { tree, current, setCurrent } = useHub()
   const wide = useMedia("(min-width: 1200px)")
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [panel, setPanel] = useState<"activity" | "info" | null>(() => (matchMedia("(min-width: 1200px)").matches ? "activity" : null))
+  const [panel, setPanel] = useState<PanelTab | null>(() => (matchMedia("(min-width: 1200px)").matches ? "activity" : null))
+  const [threadId, setThreadId] = useState<number | null>(null)
+  useEffect(() => {
+    const on = (e: Event) => {
+      setThreadId((e as CustomEvent<number>).detail)
+      setPanel("thread")
+    }
+    window.addEventListener("ah:thread", on)
+    return () => window.removeEventListener("ah:thread", on)
+  }, [])
+  const closeThread = () => {
+    setThreadId(null)
+    setPanel((p) => (p === "thread" ? (wide ? "activity" : null) : p))
+  }
   const [cmd, setCmd] = useState(false)
-  const [dlg, setDlg] = useState<null | "project" | "channel" | "member" | "settings" | "password" | "reset">(null)
+  const [dlg, setDlg] = useState<null | "project" | "channel" | "member" | "settings" | "password" | "reset" | "stats">(null)
   const [chanProject, setChanProject] = useState<string | null>(null)
 
   const channel = useMemo(() => tree.flatMap((p) => p.channels).find((c) => c.addr === current) ?? null, [tree, current])
+  // #/project/~tasks — project tasklari sahifasi
+  const tasksProject = current?.endsWith("/~tasks") ? current.slice(0, -"/~tasks".length) : null
 
   // birinchi kanalni tanlash
   useEffect(() => {
     if (!current && tree.length) {
-      const first = tree.flatMap((p) => p.channels).find((c) => c.joined) ?? tree[0].channels[0]
+      const live = tree.flatMap((p) => p.channels).filter((c) => !c.archived)
+      const first = live.find((c) => c.joined) ?? live[0]
       if (first) setCurrent(first.addr)
     }
   }, [current, tree, setCurrent])
@@ -54,8 +77,9 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
   // sarlavha: o'qilmaganlar soni
   useEffect(() => {
     const n = tree.flatMap((p) => p.channels).reduce((s, c) => s + c.mentions, 0)
-    document.title = (n ? `(${n}) ` : "") + (current ? `#${current} · AgentHub` : "AgentHub")
-  }, [tree, current])
+    document.title =
+      (n ? `(${n}) ` : "") + (tasksProject ? `Tasklar · ${tasksProject} · AgentHub` : current ? `#${current} · AgentHub` : "AgentHub")
+  }, [tree, current, tasksProject])
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -89,6 +113,7 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
       }}
       onAddMember={() => setDlg("member")}
       onSettings={() => setDlg("settings")}
+      onStats={() => setDlg("stats")}
       onPassword={() => setDlg("password")}
       onResetPassword={() => setDlg("reset")}
       onSearch={() => setCmd(true)}
@@ -108,7 +133,9 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
       </Sheet>
 
       <main className="flex min-w-0 flex-1">
-        {channel ? (
+        {tasksProject ? (
+          <TasksView project={tasksProject} onOpenSidebar={() => setSidebarOpen(true)} />
+        ) : channel ? (
           <ChannelView channel={channel} onOpenSidebar={() => setSidebarOpen(true)} onTogglePanel={togglePanel} panel={panel} />
         ) : (
           <div className="flex flex-1 flex-col">
@@ -128,13 +155,13 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
 
       {panel && wide && (
         <aside className="w-80 shrink-0 border-l">
-          <RightPanel channel={channel} tab={panel} setTab={setPanel} />
+          <RightPanel channel={channel} tab={panel} setTab={setPanel} threadId={threadId} closeThread={closeThread} />
         </aside>
       )}
       <Sheet open={!!panel && !wide} onOpenChange={(o) => !o && setPanel(null)}>
         <SheetContent side="right" className="w-[22rem] max-w-[90vw] p-0">
           <SheetTitle className="sr-only">Panel</SheetTitle>
-          {panel && <RightPanel channel={channel} tab={panel} setTab={setPanel} />}
+          {panel && <RightPanel channel={channel} tab={panel} setTab={setPanel} threadId={threadId} closeThread={closeThread} />}
         </SheetContent>
       </Sheet>
 
@@ -149,6 +176,7 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
           },
           addMember: () => setDlg("member"),
           activity: () => setPanel("activity"),
+          stats: () => setDlg("stats"),
         }}
       />
       <NewProjectDialog open={dlg === "project"} onOpenChange={(o) => setDlg(o ? "project" : null)} />
@@ -157,6 +185,12 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
       <SettingsDialog open={dlg === "settings"} onOpenChange={(o) => setDlg(o ? "settings" : null)} />
       <ChangePasswordDialog open={dlg === "password"} onOpenChange={(o) => setDlg(o ? "password" : null)} />
       <ResetPasswordDialog open={dlg === "reset"} onOpenChange={(o) => setDlg(o ? "reset" : null)} />
+      <StatsDialog open={dlg === "stats"} onOpenChange={(o) => setDlg(o ? "stats" : null)} />
+      <MemberProfileDialog />
+      <TaskDialogHost />
+      <MessageViewer />
+      <ConfirmHost />
+      <EditHost />
     </div>
   )
 }

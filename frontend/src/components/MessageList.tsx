@@ -9,16 +9,21 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu"
 import { api, type Conversation, type HubEvent, type Message } from "@/lib/api"
 import { eventText, INLINE_EVENTS } from "@/lib/events"
 import { dayLabel, fullDate, hhmm } from "@/lib/format"
 import { useHub } from "@/lib/hub"
 import { cn } from "@/lib/utils"
-import { ChevronDown, ChevronRight, Copy, CornerUpLeft, Hash, Link2, MoreHorizontal, OctagonX } from "lucide-react"
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { ChevronDown, ChevronRight, Copy, CornerUpLeft, Hash, CornerDownRight, Link2, ListChecks, Maximize2, MessagesSquare, MoreHorizontal, PanelRight, TextSelect, Pencil, Trash2, OctagonX, ListTodo } from "lucide-react"
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
-import { Markdown } from "./Markdown"
+import { confirmAction } from "./Confirm"
+import { MessageBody, openMessage, openThread } from "./MessageBody"
+import { Textarea } from "@/components/ui/textarea"
 import { MemberAvatar, MemberHover } from "./member"
+import { openTaskDialog } from "./TaskDialog"
+import { plain } from "./Notify"
 
 type Item = { k: "msg"; m: Message } | { k: "ev"; e: HubEvent } | { k: "day"; label: string; key: string }
 type Block = { k: "conv"; conv: number; msgs: Message[] } | Item
@@ -54,43 +59,131 @@ function scrollToMsg(id: number) {
   setTimeout(() => el.classList.remove("ring-2", "ring-agent/50"), 1600)
 }
 
+type Act = { key: string; label: React.ReactNode; icon: React.ReactNode; run: () => void; danger?: boolean; sep?: boolean }
+
 const MessageRow = memo(function MessageRow({
   m,
   compact,
   parent,
   onReply,
   isMention,
+  mine,
+  selecting,
+  selected,
+  onSelect,
+  editing,
+  setEditing,
+  replies = 0,
+  pos = "single",
 }: {
   m: Message
   compact: boolean
   parent?: Message
   onReply: (m: Message) => void
   isMention: boolean
+  mine: boolean
+  selecting: boolean
+  selected: boolean
+  onSelect: (id: number) => void
+  editing: boolean
+  setEditing: (id: number | null) => void
+  replies?: number
+  /** bir muallifning ketma-ket xabarlari guruhidagi o'rni — fonlar bitta blok bo'lib qo'shiladi */
+  pos?: "single" | "first" | "middle" | "last"
 }) {
   const agent = m.author.kind === "agent"
-  return (
-    <div
-      id={`msg-${m.id}`}
-      className={cn(
-        "group relative flex gap-3 rounded-md px-3 transition-colors hover:bg-muted/50",
-        compact ? "py-0.5" : "mt-2 pt-1.5 pb-0.5",
-        isMention && "bg-mention/40 hover:bg-mention/60",
-      )}
-    >
+  const picked = useRef("")          // o'ng tugma bosilganda belgilangan matn
+  const remove = () =>
+    confirmAction({
+      title: "Xabar o'chirilsinmi?",
+      description: mine
+        ? "Xabar hamma uchun o'chadi. Qaytarib bo'lmaydi."
+        : `Bu ${m.author.name}ning xabari. U hamma uchun o'chadi, "Faollik"da kim o'chirgani yoziladi.`,
+      confirm: "O'chirish",
+      destructive: true,
+      action: () => api.deleteMessage(m.id),
+    })
+
+  // bitta ro'yxat — "⋯" menyusi ham, o'ng tugma menyusi ham shundan chiziladi
+  const acts = (withPicked: boolean): Act[] => [
+    ...(withPicked && picked.current
+      ? [{ key: "pick", label: "Belgilangan matnni nusxalash", icon: <TextSelect />, run: () => copy(picked.current, "Nusxalandi") }]
+      : []),
+    { key: "reply", label: "Javob berish", icon: <CornerUpLeft />, run: () => onReply(m) },
+    ...(mine ? [{ key: "edit", label: "Tahrirlash", icon: <Pencil />, run: () => setEditing(m.id) }] : []),
+    { key: "thread", label: "Thread'da ochish", icon: <PanelRight />, run: () => openThread(m.id) },
+    { key: "big", label: "Kattalashtirib ochish", icon: <Maximize2 />, run: () => openMessage(m) },
+    ...(m.chan.startsWith("dm/") ? [] : [{
+      key: "task",
+      label: "Task qilish",
+      icon: <ListTodo />,
+      run: () =>
+        openTaskDialog({
+          project: m.chan.split("/")[0],
+          prefill: {
+            title: plain(m.body.replace(/(^|\s)@[a-z0-9][a-z0-9_-]*/g, " "), 120),
+            body: `${m.author.name} yozgan xabardan (#${m.chan}, ${m.id}):\n\n` + m.body.split("\n").map((l) => "> " + l).join("\n"),
+            chan: m.chan,
+            source_msg_id: m.id,
+          },
+        }),
+    }]),
+    { key: "copy", label: "Matnni nusxalash", icon: <Copy />, run: () => copy(m.body, "Markdown nusxalandi"), sep: true },
+    {
+      key: "link",
+      label: "Havolani nusxalash",
+      icon: <Link2 />,
+      run: () => copy(`${location.origin}${location.pathname}#/${m.chan}?m=${m.id}`, "Havola nusxalandi"),
+    },
+    { key: "id", label: `ID: ${m.id} (agent uchun)`, icon: <Hash />, run: () => copy(`get ${m.id}`, "Agent uchun: get " + m.id) },
+    { key: "select", label: "Tanlash (bir nechtasini o'chirish)", icon: <ListChecks />, run: () => onSelect(m.id), sep: true },
+    { key: "del", label: "O'chirish", icon: <Trash2 />, run: remove, danger: true },
+  ]
+
+  // qator butun kenglikda (o'ng tugma istalgan joyda ishlaydi, tugmalar o'ngda), fon esa faqat matn kengligida
+  // grid subgrid: guruhdagi hamma fon eng keng xabar kengligida (bir xil), qator esa butun kenglikda
+  const rowClass = cn(
+    "group relative col-span-full grid grid-cols-subgrid px-1",
+    selecting && "cursor-pointer select-none",
+    !compact && "mt-2",
+  )
+  const bubbleClass = cn(
+    "flex min-w-0 gap-3 rounded-lg px-3 transition-colors group-hover:bg-muted/50",
+    editing ? "col-span-full" : "col-start-1",
+    pos === "first" && "rounded-b-none",
+    pos === "middle" && "rounded-none",
+    pos === "last" && "rounded-t-none",
+    compact ? "py-0.5" : "pt-1.5 pb-1",
+    mine && "bg-own-soft/70 group-hover:bg-own-soft",
+    isMention && "bg-mention/40 group-hover:bg-mention/60",
+    selected && "bg-destructive/10 ring-1 ring-destructive/40 group-hover:bg-destructive/15",
+  )
+
+  const body = (
+    <>
+      <div className={bubbleClass}>
       <div className="w-8 shrink-0">
-        {compact ? (
+        {selecting ? (
+          <input
+            type="checkbox"
+            checked={selected}
+            readOnly
+            className="mt-1.5 ml-2 size-4 accent-destructive"
+            aria-label="Tanlash"
+          />
+        ) : compact ? (
           <span className="invisible block pt-1 text-right text-[10px] text-muted-foreground group-hover:visible">
             {hhmm(m.created_at)}
           </span>
         ) : (
-          <MemberAvatar name={m.author.name} kind={m.author.kind} />
+          <MemberAvatar name={m.author.name} kind={m.author.kind} mine={mine} />
         )}
       </div>
       <div className="min-w-0 flex-1">
         {!compact && (
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <MemberHover name={m.author.name}>
-              <span className={cn("text-sm font-semibold", agent && "text-agent")}>
+              <span className={cn("text-sm font-semibold", agent && "text-agent", mine && "text-own")}>
                 {m.author.name}
               </span>
             </MemberHover>
@@ -99,12 +192,18 @@ const MessageRow = memo(function MessageRow({
                 agent
               </Badge>
             )}
+            {mine && <span className="text-[11px] font-medium text-own">siz</span>}
             <Tooltip>
               <TooltipTrigger render={<span className="text-xs text-muted-foreground" />}>{hhmm(m.created_at)}</TooltipTrigger>
               <TooltipContent>
                 {fullDate(m.created_at)} · #{m.id}
               </TooltipContent>
             </Tooltip>
+            {m.edited_at && (
+              <span className="text-[10px] text-muted-foreground" title={`Tahrirlangan: ${fullDate(m.edited_at)}`}>
+                (tahrirlangan)
+              </span>
+            )}
             {m.hop > 0 && (
               <span className="text-[10px] text-muted-foreground" title="agent zanjiri chuqurligi">
                 hop {m.hop}
@@ -128,11 +227,31 @@ const MessageRow = memo(function MessageRow({
             )}
           </button>
         )}
-        <div className="text-sm">
-          <Markdown text={m.body} />
-        </div>
+        {editing ? (
+          <EditBox m={m} done={() => setEditing(null)} />
+        ) : (
+          <>
+            <MessageBody m={m} />
+            {compact && m.edited_at && <span className="text-[10px] text-muted-foreground">(tahrirlangan)</span>}
+            {replies > 0 && !selecting && (
+              <button
+                onClick={() => openThread(m.id)}
+                className="mt-0.5 flex items-center gap-1 text-xs font-medium text-agent hover:underline"
+              >
+                <MessagesSquare className="size-3.5" /> {replies} ta javob
+              </button>
+            )}
+          </>
+        )}
       </div>
-      <div className="absolute top-0 right-2 -translate-y-1/3 opacity-0 transition-opacity group-hover:opacity-100 has-[[data-popup-open]]:opacity-100">
+      </div>
+      {/* tezkor tugmalar: sichqoncha ustiga kelganda o'ng yuqorida (Slack/Discord kabi) */}
+      <div
+        className={cn(
+          "absolute top-0 right-2 z-[1] -translate-y-1/3 opacity-0 transition-opacity group-hover:opacity-100 has-[[data-popup-open]]:opacity-100",
+          (selecting || editing) && "hidden",
+        )}
+      >
         <div className="flex rounded-md border bg-popover shadow-sm">
           <Tooltip>
             <TooltipTrigger render={<Button variant="ghost" size="icon-sm" onClick={() => onReply(m)} />}>
@@ -140,31 +259,124 @@ const MessageRow = memo(function MessageRow({
             </TooltipTrigger>
             <TooltipContent>Javob berish</TooltipContent>
           </Tooltip>
+          <Tooltip>
+            <TooltipTrigger render={<Button variant="ghost" size="icon-sm" onClick={() => openThread(m.id)} />}>
+              <MessagesSquare />
+            </TooltipTrigger>
+            <TooltipContent>Thread'da ochish</TooltipContent>
+          </Tooltip>
+          {mine && (
+            <Tooltip>
+              <TooltipTrigger render={<Button variant="ghost" size="icon-sm" onClick={() => setEditing(m.id)} />}>
+                <Pencil />
+              </TooltipTrigger>
+              <TooltipContent>Tahrirlash</TooltipContent>
+            </Tooltip>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" />}>
               <MoreHorizontal />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-52">
-              <DropdownMenuItem onClick={() => onReply(m)}>
-                <CornerUpLeft /> Javob berish
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => copy(m.body, "Markdown nusxalandi")}>
-                <Copy /> Matnni nusxalash
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => copy(`${location.origin}${location.pathname}#/${m.chan}?m=${m.id}`, "Havola nusxalandi")}>
-                <Link2 /> Havolani nusxalash
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => copy(`get ${m.id}`, "Agent uchun: get " + m.id)}>
-                <Hash /> ID: {m.id}
-              </DropdownMenuItem>
+            <DropdownMenuContent align="end" className="w-60">
+              {acts(false).map((a) => (
+                <Fragment key={a.key}>
+                  {a.sep && <DropdownMenuSeparator />}
+                  <DropdownMenuItem variant={a.danger ? "destructive" : "default"} onClick={a.run}>
+                    {a.icon} {a.label}
+                  </DropdownMenuItem>
+                </Fragment>
+              ))}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       </div>
-    </div>
+    </>
+  )
+
+  if (selecting || editing)
+    return (
+      <div id={`msg-${m.id}`} onClick={selecting ? () => onSelect(m.id) : undefined} className={rowClass}>
+        {body}
+      </div>
+    )
+  // o'ng tugma (yoki telefonda uzoq bosish) → shu xabar menyusi
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        render={<div />}
+        id={`msg-${m.id}`}
+        className={rowClass}
+        onContextMenu={() => (picked.current = window.getSelection()?.toString().trim() ?? "")}
+      >
+        {body}
+      </ContextMenuTrigger>
+      <ContextMenuContent className="w-60">
+        {acts(true).map((a) => (
+          <Fragment key={a.key}>
+            {a.sep && <ContextMenuSeparator />}
+            <ContextMenuItem variant={a.danger ? "destructive" : "default"} onClick={a.run}>
+              {a.icon} {a.label}
+            </ContextMenuItem>
+          </Fragment>
+        ))}
+      </ContextMenuContent>
+    </ContextMenu>
   )
 })
+
+function isCompact(prev: Message, m: Message) {
+  return (
+    prev.author.id === m.author.id &&
+    !m.reply_to &&
+    new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() < 5 * 60_000
+  )
+}
+
+function EditBox({ m, done }: { m: Message; done: () => void }) {
+  const [text, setText] = useState(m.body)
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    if (!text.trim()) return toast.error("Xabar bo'sh bo'lmasin")
+    setBusy(true)
+    try {
+      if (text.trim() !== m.body) await api.editMessage(m.id, text)
+      done()
+    } catch (e: any) {
+      toast.error(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="space-y-1.5 py-1">
+      <Textarea
+        autoFocus
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={Math.min(16, Math.max(3, text.split("\n").length + 1))}
+        className="text-sm"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault()
+            done()
+          } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault()
+            save()
+          }
+        }}
+      />
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Button size="xs" onClick={save} disabled={busy}>
+          Saqlash
+        </Button>
+        <Button size="xs" variant="ghost" onClick={done}>
+          Bekor
+        </Button>
+        <span className="hidden sm:inline">Ctrl+Enter — saqlash · Esc — bekor</span>
+      </div>
+    </div>
+  )
+}
 
 function EventRow({ e }: { e: HubEvent }) {
   const { Icon, text, tone } = eventText(e)
@@ -196,40 +408,107 @@ function EventRow({ e }: { e: HubEvent }) {
   )
 }
 
+const convOpen = new Map<string, boolean>()
+
 function ConvBlock({
   convId,
   msgs,
   render,
+  first,
+  last,
 }: {
   convId: number
   msgs: Message[]
-  render: (m: Message, i: number, arr: Message[]) => React.ReactNode
+  render: (arr: Message[]) => React.ReactNode
+  first: boolean
+  last: boolean
 }) {
   const { convs } = useHub()
   const conv = convs[convId]
-  const [open, setOpen] = useState(true)
+  // uzun suhbatlar kanalni to'ldirmasin: 3 tadan ko'p xabar bo'lsa yig'ilgan (birinchi xabar + xulosa)
+  const key = `${convId}-${msgs[0].id}`
+  const [open, setOpenState] = useState(() => convOpen.get(key) ?? msgs.length <= 3)
+  const setOpen = (v: boolean) => {
+    convOpen.set(key, v)
+    setOpenState(v)
+  }
+  const lastMsg = msgs[msgs.length - 1]
+  // ochiq va oxirgi xabar odamniki → agent javobini kutyapmiz (To'xtatish = savolni bekor qilish)
+  const waiting = conv?.status === "open" && lastMsg.author.kind === "human"
   const stop = () =>
     api
       .closeConversation(convId, "odam to'xtatdi")
       .then(() => toast.success(`Suhbat #${convId} to'xtatildi`))
       .catch((e) => toast.error(e.message))
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="my-1.5 rounded-lg border-l-2 border-agent/40 bg-agent-soft/30 py-1 pl-1">
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      className={cn("rounded-lg border-l-2 border-agent/40 bg-agent-soft/30 pl-1", first ? "my-1.5 py-1" : "my-1 pt-0.5 pb-1")}
+    >
       <div className="flex items-center gap-2 px-2 text-xs text-muted-foreground">
-        <button onClick={() => setOpen(!open)} className="flex min-w-0 items-center gap-1 hover:text-foreground">
-          {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-          <span className="font-medium">suhbat #{convId}</span>
-          {conv?.topic && <span className="truncate">· {conv.topic}</span>}
-        </button>
-        {conv && <ConvStatus status={conv.status} />}
-        {!open && <span>· {msgs.length} xabar</span>}
-        {conv?.status === "open" && (
-          <Button variant="ghost" size="xs" className="ml-auto text-red-600 dark:text-red-400" onClick={stop}>
-            <OctagonX /> To'xtatish
+        {first ? (
+          <button onClick={() => setOpen(!open)} className="flex min-w-0 items-center gap-1 hover:text-foreground">
+            {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+            <span className="font-medium">suhbat #{convId}</span>
+            {conv?.topic && <span className="truncate">· {conv.topic}</span>}
+          </button>
+        ) : (
+          // davomi: orada boshqa xabarlar bo'lgani uchun bo'lingan — sarlavha takrorlanmaydi, faqat kichik belgi
+          <span className="flex min-w-0 items-center gap-1 text-[11px]" title={conv?.topic ?? undefined}>
+            <CornerDownRight className="size-3" /> #{convId} davomi
+          </span>
+        )}
+        {conv && last && (waiting ? <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">javob kutilmoqda…</span> : <ConvStatus status={conv.status} />)}
+        <Button
+          variant="ghost"
+          size="xs"
+          className="ml-auto text-muted-foreground"
+          onClick={() => openThread(msgs[0].id)}
+          title="Butun suhbatni o'ng panelda ochish"
+        >
+          <PanelRight /> Thread
+        </Button>
+        {conv?.status === "open" && last && (
+          <Button
+            variant="ghost"
+            size="xs"
+            className="text-red-600 dark:text-red-400"
+            onClick={stop}
+            title={
+              waiting
+                ? "Savolni bekor qiladi: agent bu savolga javob yozmaydi"
+                : "Suhbatni yopadi: agentlar bu mavzuda bir-biriga javob yozishni to'xtatadi"
+            }
+          >
+            <OctagonX /> {waiting ? "Bekor qilish" : "To'xtatish"}
           </Button>
         )}
       </div>
-      <CollapsibleContent>{msgs.map(render)}</CollapsibleContent>
+      {open ? (
+        <CollapsibleContent>{render(msgs)}</CollapsibleContent>
+      ) : (
+        <>
+          {render(msgs.slice(0, 1))}
+          {msgs.length > 1 && (
+            <div className="ml-12 flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-0.5 pb-1 text-xs">
+              <button
+                onClick={() => openThread(msgs[0].id)}
+                className="flex items-center gap-1 font-medium text-agent hover:underline"
+              >
+                <MessagesSquare className="size-3.5" />
+                {msgs.length - 1} ta javob
+              </button>
+              <span className="truncate text-muted-foreground">
+                · oxirgi: {lastMsg.author.name} {hhmm(lastMsg.created_at)} — {lastMsg.body.replace(/\s+/g, " ").slice(0, 80)}
+              </span>
+              <button onClick={() => setOpen(true)} className="text-muted-foreground hover:text-foreground hover:underline">
+                shu yerda ko'rsatish
+              </button>
+            </div>
+          )}
+        </>
+      )}
     </Collapsible>
   )
 }
@@ -239,12 +518,17 @@ export function MessageList({
   addr,
   onReply,
   onLoadOlder,
+  selection,
+  onSelect,
 }: {
   channelId: number
   addr: string
   onReply: (m: Message) => void
   onLoadOlder: () => Promise<boolean>
+  selection: Set<number> | null
+  onSelect: (id: number) => void
 }) {
+  const [editingId, setEditingId] = useState<number | null>(null)
   const { messages, events, me } = useHub()
   const msgs = messages[channelId] ?? []
   const ref = useRef<HTMLDivElement>(null)
@@ -252,6 +536,12 @@ export function MessageList({
   const prevHeight = useRef(0)
   const [noMore, setNoMore] = useState(false)
   const byId = useMemo(() => new Map(msgs.map((m) => [m.id, m])), [msgs])
+  // suhbatdan tashqaridagi reply'lar soni (odamlar o'rtasidagi javoblar) — "N ta javob" havolasi uchun
+  const replyCount = useMemo(() => {
+    const c = new Map<number, number>()
+    for (const m of msgs) if (m.reply_to && !m.conversation_id) c.set(m.reply_to, (c.get(m.reply_to) ?? 0) + 1)
+    return c
+  }, [msgs])
 
   const blocks = useMemo(() => {
     const firstTs = msgs[0]?.created_at ?? ""
@@ -308,29 +598,89 @@ export function MessageList({
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
   }
 
-  const renderMsg = (m: Message, i: number, arr: Message[]) => {
-    const prev = arr[i - 1]
-    const compact =
-      !!prev &&
-      prev.author.id === m.author.id &&
-      !m.reply_to &&
-      new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() < 5 * 60_000
+  const renderRow = (m: Message, compact: boolean, pos: "single" | "first" | "middle" | "last") => {
     return (
       <MessageRow
         key={m.id}
         m={m}
         compact={compact}
+        pos={pos}
         parent={m.reply_to ? byId.get(m.reply_to) : undefined}
         onReply={onReply}
         isMention={m.mentions.includes(me.name)}
+        mine={m.author.name === me.name}
+        selecting={!!selection}
+        selected={!!selection?.has(m.id)}
+        onSelect={onSelect}
+        editing={editingId === m.id}
+        setEditing={setEditingId}
+        replies={replyCount.get(m.id)}
       />
     )
   }
 
-  // ketma-ket xabarlar (conv bloklaridan tashqari) uchun compact hisoblash
-  let run: Message[] = []
+  // ketma-ket xabarlar → bir muallif guruhlari (5 daqiqa ichida, reply'siz) → bitta grid
+  const renderList = (arr: Message[]) => {
+    const groups: Message[][] = []
+    arr.forEach((m, i) => {
+      if (i > 0 && isCompact(arr[i - 1], m)) groups[groups.length - 1].push(m)
+      else groups.push([m])
+    })
+    return groups.map((g) => (
+      <div key={`g-${g[0].id}`} className="grid grid-cols-[minmax(min(16rem,100%),max-content)_minmax(0,1fr)]">
+        {g.map((m, j) =>
+          renderRow(m, j > 0, g.length === 1 ? "single" : j === 0 ? "first" : j === g.length - 1 ? "last" : "middle"),
+        )}
+      </div>
+    ))
+  }
+
+  // bitta suhbat hodisalar bilan bir necha bo'lakka bo'linishi mumkin: holat va "To'xtatish" faqat oxirgisida
+  const convEdges = { first: new Map<number, number>(), last: new Map<number, number>() }
+  for (const b of blocks)
+    if (b.k === "conv") {
+      if (!convEdges.first.has(b.conv)) convEdges.first.set(b.conv, b.msgs[0].id)
+      convEdges.last.set(b.conv, b.msgs[0].id)
+    }
+
+  // ketma-ket oddiy xabarlarni bitta ro'yxatga yig'ib chizamiz (guruhlash uchun)
+  const out: React.ReactNode[] = []
+  let buf: Message[] = []
+  const flush = () => {
+    if (buf.length) out.push(...renderList(buf))
+    buf = []
+  }
+  for (const b of blocks) {
+    if (b.k === "msg") {
+      buf.push(b.m)
+      continue
+    }
+    flush()
+    if (b.k === "day")
+      out.push(
+        <div key={`d-${b.key}`} className="sticky top-0 z-10 my-2 flex justify-center">
+          <span className="rounded-full border bg-background px-3 py-0.5 text-xs font-medium text-muted-foreground shadow-xs">
+            {b.label}
+          </span>
+        </div>,
+      )
+    else if (b.k === "ev") out.push(<EventRow key={`e-${b.e.id}`} e={b.e} />)
+    else if (b.k === "conv")
+      out.push(
+        <ConvBlock
+          key={`c-${b.conv}-${b.msgs[0].id}`}
+          convId={b.conv}
+          msgs={b.msgs}
+          render={renderList}
+          first={convEdges.first.get(b.conv) === b.msgs[0].id}
+          last={convEdges.last.get(b.conv) === b.msgs[0].id}
+        />,
+      )
+  }
+  flush()
+
   return (
-    <div ref={ref} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto py-2">
+    <div ref={ref} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-2 py-2 md:px-4">
       <div className="flex justify-center py-2">
         {noMore || msgs.length < 50 ? (
           <span className="text-xs text-muted-foreground">{msgs.length ? "Kanal boshi" : "Hali xabar yo'q — birinchi bo'lib yozing"}</span>
@@ -347,28 +697,7 @@ export function MessageList({
           </Button>
         )}
       </div>
-      {blocks.map((b) => {
-        if (b.k === "day") {
-          run = []
-          return (
-            <div key={`d-${b.key}`} className="sticky top-0 z-10 my-2 flex justify-center">
-              <span className="rounded-full border bg-background px-3 py-0.5 text-xs font-medium text-muted-foreground shadow-xs">
-                {b.label}
-              </span>
-            </div>
-          )
-        }
-        if (b.k === "ev") {
-          run = []
-          return <EventRow key={`e-${b.e.id}`} e={b.e} />
-        }
-        if (b.k === "conv") {
-          run = []
-          return <ConvBlock key={`c-${b.conv}-${b.msgs[0].id}`} convId={b.conv} msgs={b.msgs} render={renderMsg} />
-        }
-        run.push(b.m)
-        return renderMsg(b.m, run.length - 1, run)
-      })}
+      {out}
     </div>
   )
 }

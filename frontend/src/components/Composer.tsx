@@ -12,6 +12,30 @@ import { PresenceDot } from "./member"
 
 const MAX = 64 * 1024
 
+/** Levenshtein masofasi bo'yicha eng yaqin nom (2 tagacha farq, masalan curd → crud). */
+function closest(name: string, names: string[]): string | null {
+  let best: string | null = null
+  let bestD = 3
+  for (const n of names) {
+    const d = dist(name, n)
+    if (d < bestD) [best, bestD] = [n, d]
+  }
+  return best
+}
+function dist(a: string, b: string) {
+  const dp = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0]
+    dp[0] = i
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = dp[j]
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1))
+      prev = tmp
+    }
+  }
+  return dp[b.length]
+}
+
 function draftKey(addr: string) {
   return `agenthub.draft.${addr}`
 }
@@ -20,11 +44,19 @@ export function Composer({
   addr,
   replyTo,
   clearReply,
+  draftId,
+  placeholder,
+  hideReplyBar,
 }: {
   addr: string
   replyTo: Message | null
   clearReply: () => void
+  /** qoralama kaliti (thread uchun alohida) */
+  draftId?: string
+  placeholder?: string
+  hideReplyBar?: boolean
 }) {
+  const dkey = draftKey(draftId ?? addr)
   const { members, me } = useHub()
   const [text, setText] = useState("")
   const [tab, setTab] = useState("write")
@@ -36,24 +68,42 @@ export function Composer({
   // kanal bo'yicha qoralama
   useEffect(() => {
     try {
-      setText(sessionStorage.getItem(draftKey(addr)) ?? "")
+      setText(sessionStorage.getItem(dkey) ?? "")
     } catch {
       setText("")
     }
     setTab("write")
     setTimeout(() => ta.current?.focus(), 0)
-  }, [addr])
+  }, [dkey])
   useEffect(() => {
     try {
-      if (text) sessionStorage.setItem(draftKey(addr), text)
-      else sessionStorage.removeItem(draftKey(addr))
+      if (text) sessionStorage.setItem(dkey, text)
+      else sessionStorage.removeItem(dkey)
     } catch {
       /* e'tiborsiz */
     }
-  }, [text, addr])
+  }, [text, dkey])
   useEffect(() => {
     if (replyTo) ta.current?.focus()
   }, [replyTo])
+  // sidebar'dan "@nom deb yozish" — faqat asosiy yozish maydoni (thread'niki emas)
+  useEffect(() => {
+    if (draftId) return
+    const on = (e: Event) => {
+      const add = (e as CustomEvent<string>).detail
+      setText((t) => (t && !/\s$/.test(t) ? `${t} ${add}` : t + add))
+      setTab("write")
+      requestAnimationFrame(() => {
+        const el = ta.current
+        if (el) {
+          el.focus()
+          el.setSelectionRange(el.value.length, el.value.length)
+        }
+      })
+    }
+    window.addEventListener("ah:insert", on)
+    return () => window.removeEventListener("ah:insert", on)
+  }, [draftId])
 
   const candidates = useMemo(() => {
     if (!mention) return []
@@ -65,6 +115,20 @@ export function Composer({
   }, [mention, members, me.name])
 
   useEffect(() => setSel(candidates[0]?.name ?? ""), [candidates])
+
+  // @nom yozilgan, lekin bunday a'zo yo'q → xabar hech kimga bormaydi. Eng yaqin nomni taklif qilamiz.
+  const unknown = useMemo(() => {
+    const plain = text.replace(/```[\s\S]*?```|`[^`\n]*`/g, "")
+    const found = new Set<string>()
+    for (const m of plain.matchAll(/(^|[^\w@/`])@([a-z0-9][a-z0-9_-]{0,63})/gi)) found.add(m[2].toLowerCase())
+    const names = Object.keys(members).filter((n) => n !== me.name)
+    return [...found]
+      .filter((n) => !members[n] && !(mention && n.startsWith(mention.q) && n.length === mention.q.length))
+      .map((n) => ({ name: n, guess: closest(n, names) }))
+  }, [text, members, mention, me.name])
+
+  const fixMention = (from: string, to: string) =>
+    setText((t) => t.replace(new RegExp(`(^|[^\\w@/\`])@${from}(?![a-z0-9_-])`, "gi"), `$1@${to}`))
 
   const detectMention = (value: string, caret: number) => {
     const before = value.slice(0, caret)
@@ -131,7 +195,7 @@ export function Composer({
 
   return (
     <div className="border-t bg-background px-3 pt-2 pb-3 sm:px-4">
-      {replyTo && (
+      {replyTo && !hideReplyBar && (
         <div className="mb-2 flex items-center gap-2 rounded-md bg-muted px-2 py-1 text-xs">
           <CornerUpLeft className="size-3.5 shrink-0" />
           <span className="font-medium">{replyTo.author.name}</span>
@@ -167,7 +231,7 @@ export function Composer({
               ref={ta}
               value={text}
               rows={2}
-              placeholder={`#${addr} ga yozing — markdown, @ bilan belgilash. Enter: yuborish, Shift+Enter: yangi qator`}
+              placeholder={placeholder ?? `#${addr} ga yozing — markdown, @ bilan belgilash. Enter: yuborish, Shift+Enter: yangi qator`}
               className="max-h-72 min-h-16 resize-none border-0 shadow-none focus-visible:ring-0"
               onChange={(e) => {
                 setText(e.target.value)
@@ -190,6 +254,25 @@ export function Composer({
                 Preview
               </TabsTrigger>
             </TabsList>
+            {unknown.length > 0 && (
+              <span className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-amber-700 dark:text-amber-300">
+                ⚠
+                {unknown.map((u) => (
+                  <span key={u.name}>
+                    <b>@{u.name}</b> degan a'zo yo'q — hech kimga bormaydi
+                    {u.guess && (
+                      <>
+                        {". "}
+                        <button type="button" className="font-medium underline" onClick={() => fixMention(u.name, u.guess!)}>
+                          @{u.guess}
+                        </button>
+                        ?
+                      </>
+                    )}
+                  </span>
+                ))}
+              </span>
+            )}
             {text.length > 4000 && (
               <span className="text-xs text-muted-foreground">{Math.round(new Blob([text]).size / 1024)} / 64 KB</span>
             )}

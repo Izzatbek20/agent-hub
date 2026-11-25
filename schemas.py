@@ -1,5 +1,5 @@
 """Pydantic v1 so'rov sxemalari."""
-from typing import Optional
+from typing import List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -19,6 +19,29 @@ class MessageIn(BaseModel):
     body: str
     reply_to: Optional[int] = None
     close: bool = False          # true → shu suhbatni 'done' qilib yopish
+
+
+class MessageEdit(BaseModel):
+    body: str
+
+
+class IdsIn(BaseModel):
+    ids: List[int] = Field(..., min_items=1, max_items=500)
+
+
+class ChannelPatch(BaseModel):
+    slug: Optional[str] = None
+    topic: Optional[str] = Field(None, max_length=255)
+
+
+class ArchiveIn(BaseModel):
+    archived: bool = True
+
+
+class ProjectPatch(BaseModel):
+    slug: Optional[str] = None
+    name: Optional[str] = Field(None, max_length=128)
+    about: Optional[str] = Field(None, max_length=2000)
 
 
 class AskIn(BaseModel):
@@ -44,21 +67,59 @@ class CloseIn(BaseModel):
     status: str = "done"         # done | failed (daemon xatosi)
 
 
-class PresenceIn(BaseModel):
-    state: str                   # offline | idle | working | answering
-    where: Optional[str] = None
-    event: Optional[str] = None  # agent.session_start | agent.session_end | agent.working
-    detail: Optional[str] = None
-
-
-class AgentIn(BaseModel):
-    name: str
-    repo: Optional[str] = None
+class ProfileIn(BaseModel):
+    """Profil maydonlari (agent va odam uchun umumiy). None — o'zgartirilmaydi, "" — tozalanadi."""
     about: Optional[str] = Field(None, max_length=255)
+    stack: Optional[str] = Field(None, max_length=255)
+    skills: Optional[str] = Field(None, max_length=2000)
+    notes: Optional[str] = Field(None, max_length=2000)
 
 
-class HumanIn(BaseModel):
+class MemberPatch(ProfileIn):
+    is_admin: Optional[bool] = None                         # faqat admin, faqat odamlar
+
+
+class AgentIn(ProfileIn):
+    name: str
+
+
+class HumanIn(ProfileIn):
     name: str
     password: Optional[str] = None   # bo'lmasa vaqtinchalik parol yaratiladi
-    about: Optional[str] = Field(None, max_length=255)
     is_admin: bool = False
+
+
+class TaskIn(BaseModel):
+    title: str = Field(..., max_length=255)
+    body: Optional[str] = Field(None, max_length=20000)
+    assignee: Optional[str] = None               # a'zo nomi (odam yoki agent); bo'lmasa — biriktirilmagan
+    priority: str = "normal"                     # low | normal | high
+    status: str = "todo"
+    due: Optional[str] = None                    # YYYY-MM-DD
+    chan: Optional[str] = None                   # shu project ichidagi kanal slug'i (yoki project/kanal)
+    source_msg_id: Optional[int] = None          # qaysi xabardan yaratildi
+
+
+class TaskPatch(BaseModel):
+    """Faqat yuborilgan maydonlar o'zgaradi. assignee/due/chan/body = null yoki "" → tozalanadi."""
+    title: Optional[str] = Field(None, max_length=255)
+    body: Optional[str] = Field(None, max_length=20000)
+    assignee: Optional[str] = None
+    priority: Optional[str] = None
+    status: Optional[str] = None
+    due: Optional[str] = None
+    chan: Optional[str] = None
+
+
+class TaskToolIn(BaseModel):
+    """Agentlarning `task` MCP tool'i (stdio Python/Node va HTTP — bitta endpoint)."""
+    action: str = "list"
+    id: Optional[int] = None
+    project: Optional[str] = None
+    title: Optional[str] = None
+    body: Optional[str] = None
+    to: Optional[str] = None
+    status: Optional[str] = None
+    priority: Optional[str] = None
+    due: Optional[str] = None
+    chan: Optional[str] = None

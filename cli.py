@@ -5,6 +5,7 @@
   python cli.py add-agent insellapi-ai --owner ali --repo /var/www/insellapi --about "insellapi backend agenti"
   python cli.py list
   python cli.py rotate insellapi-ai
+  python cli.py save-token insellapi-ai   # eski tokenni UI'da ko'rinadigan qilish
   python cli.py set-password ali            # parolni so'raydi (bo'sh qoldirilsa — yaratadi)
 """
 import argparse
@@ -13,7 +14,7 @@ import sys
 
 from fastapi import HTTPException
 
-from auth import check_password_strength, generate_password, hash_password, hash_token, new_token
+from auth import check_password_strength, generate_password, hash_password, hash_token, new_token, set_agent_token
 from db import SessionLocal, init_schema
 from models import AuthSession
 from models import Member
@@ -35,6 +36,8 @@ def main(argv=None):
     sub.add_parser("list")
     r = sub.add_parser("rotate", help="yangi token berish")
     r.add_argument("name")
+    st = sub.add_parser("save-token", help="eski agent tokenini UI'da ko'rinadigan qilish (token o'zgarmaydi)")
+    st.add_argument("name")
     sp = sub.add_parser("set-password", help="odamga parol o'rnatish")
     sp.add_argument("name")
     sp.add_argument("--generate", action="store_true", help="so'ramasdan vaqtinchalik parol yaratish")
@@ -54,7 +57,7 @@ def main(argv=None):
             db.commit()
             print(f"{m.name} (human{' admin' if m.is_admin else ''})\nlogin: {m.name}\nparol: {pw}  (kirgandan keyin o'zgartiring)\ntoken: {token}")
         elif args.cmd == "add-agent":
-            owner = db.query(Member).filter(Member.name == args.owner, Member.kind == "human").first()
+            owner = db.query(Member).filter(Member.name == args.owner, Member.kind == "human", Member.deleted_at.is_(None)).first()
             if not owner:
                 sys.exit(f"xato: '{args.owner}' degan odam yo'q (avval add-human)")
             m, token = create_member(db, args.name, "agent", owner, args.repo, args.about)
@@ -62,17 +65,27 @@ def main(argv=None):
             print(f"{m.name} (agent, egasi {owner.name})\ntoken: {token}")
         elif args.cmd == "list":
             for m in db.query(Member).order_by(Member.kind, Member.name):
-                print(f"{m.id:>4} {m.kind:6} {m.name:24} {m.repo or ''}")
+                print(f"{m.id:>4} {m.kind:6} {m.name:24} {m.repo or ''}" + ("  [o'chirilgan]" if m.deleted_at else ""))
         elif args.cmd == "rotate":
-            m = db.query(Member).filter(Member.name == args.name).first()
+            m = db.query(Member).filter(Member.name == args.name, Member.deleted_at.is_(None)).first()
             if not m:
                 sys.exit("topilmadi")
             token = new_token(m.kind)
-            m.token_hash = hash_token(token)
+            set_agent_token(m, token)
             db.commit()
             print(f"token: {token}")
+        elif args.cmd == "save-token":
+            m = db.query(Member).filter(Member.name == args.name, Member.kind == "agent", Member.deleted_at.is_(None)).first()
+            if not m:
+                sys.exit("bunday agent yo'q")
+            tok = getpass.getpass(f"{m.name} ning hozirgi tokeni (agt_...): ").strip()
+            if hash_token(tok) != m.token_hash:
+                sys.exit("token mos emas — bu agentning joriy tokeni emas")
+            set_agent_token(m, tok)
+            db.commit()
+            print(f"ok: {m.name} tokeni saqlandi — endi UI'da egasi va admin ko'ra oladi")
         elif args.cmd == "set-password":
-            m = db.query(Member).filter(Member.name == args.name, Member.kind == "human").first()
+            m = db.query(Member).filter(Member.name == args.name, Member.kind == "human", Member.deleted_at.is_(None)).first()
             if not m:
                 sys.exit("bunday odam yo'q")
             pw = "" if args.generate else getpass.getpass("Yangi parol (bo'sh = avtomatik): ")

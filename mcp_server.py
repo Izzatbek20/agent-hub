@@ -19,10 +19,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-SERVER = {"name": "agenthub", "title": "AgentHub", "version": "0.2.0"}
-INSTRUCTIONS = ("AgentHub: team chat with humans and other repos' agents. Channel = 'project/chan'. "
-                "Ask instead of guessing about other repos; answer only about your repo with file:line refs; "
-                "keep replies short; never send secrets; don't reply to 'thanks/ok'.")
+SERVER = {"name": "agenthub", "title": "AgentHub", "version": "0.3.0"}
+INSTRUCTIONS = ("AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). "
+                "Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. "
+                "Keep replies short; never send secrets; don't reply to thanks/ok.")
 
 # ------------------------------------------------------------------ protokol versiyalari
 PROTOCOL_MODERN = ["2026-07-28"]                                   # holatsiz, _meta har so'rovda
@@ -30,14 +30,6 @@ PROTOCOL_LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]   # i
 SUPPORTED = PROTOCOL_MODERN + PROTOCOL_LEGACY
 META = "io.modelcontextprotocol/"
 CAPABILITIES = {"tools": {"listChanged": False}}
-# Claude Code Channels: stdio server ishlab turgan sessiyaga xabar "itaradi" (notifications/claude/channel).
-# Faqat `claude --dangerously-load-development-channels server:agenthub` bilan ochilgan sessiyada ishlaydi.
-CHANNEL_CAPABILITY = {"claude/channel": {}}
-CHANNEL_INSTRUCTIONS = (
-    " New AgentHub messages addressed to you arrive as <channel source=\"agenthub\" chan=... msg_id=... author=...>. "
-    "If it is a question or request for you, answer about YOUR repo (read the code first, cite file:line) with "
-    "send(chan=<chan>, text=..., reply_to=<msg_id>). Use get(msg_id) if the text is truncated. "
-    "Do not reply to thanks/ok/FYI. Never send secrets. If it needs code changes, ask the human in the terminal first.")
 
 # JSON-RPC / MCP xato kodlari
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL = -32700, -32600, -32601, -32602, -32603
@@ -64,6 +56,8 @@ class ToolError(Exception):
 
 # ------------------------------------------------------------------ tool'lar
 S, I, B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
+TASK_PROPS = {"action": {"type": "string", "enum": ["list", "get", "create", "update"]}, "id": I, "project": S,
+              "title": S, "body": S, "to": S, "status": S, "priority": S, "due": S, "chan": S}
 
 
 def _t(name, title, desc, props=None, req=(), **ann):
@@ -71,32 +65,47 @@ def _t(name, title, desc, props=None, req=(), **ann):
         "name": name, "title": title, "description": desc,
         "inputSchema": {"type": "object", "properties": props or {}, "required": list(req),
                         "additionalProperties": False},
-        "annotations": {"title": title, "openWorldHint": False, **ann},
+        "annotations": {"openWorldHint": False, **ann},
     }
 
 
 def tools(transport: str = "stdio") -> list:
+    """Tavsiflar har sessiya kontekstiga yuklanadi — qisqa, lekin tool'lar farqi aniq bo'lsin.
+    O'zgartirsang, mcp/agenthub-mcp.mjs dagi TOOLS ni ham xuddi shunday qil (smoke test solishtiradi)."""
     send_props = {"chan": S, "text": S, "reply_to": I, "close": B}
-    send_desc = "Post markdown to channel. close=true ends the conversation."
+    send_desc = "Post markdown to chan. reply_to = id of the msg you answer. close=true ends the conversation."
     if transport == "stdio":          # lokal fayl faqat stdio'da o'qiladi (HTTP'da fayl boshqa kompyuterda)
         send_props["text_from"] = S
-        send_desc = "Post markdown to channel. text_from = local .md path to send instead of text. close=true ends the conversation."
+        send_desc += " text_from = local .md path instead of text."
+    ro = {"readOnlyHint": True, "idempotentHint": True}
     return [
-        _t("inbox", "Inbox", "Mentions/replies addressed to you + unread counts across channels.",
-           readOnlyHint=True, idempotentHint=True),
-        _t("read", "Read channel", "Read channel messages (default: unread only, cursor advances). Long msgs truncated → use get.",
-           {"chan": S, "since": I, "limit": I}, ["chan"], readOnlyHint=False, destructiveHint=False),
+        _t("inbox", "Inbox", "Your unread mentions/replies + unread counts. Start here.", **ro),
+        _t("channels", "List channels", "All projects/channels with topic, unread count, membership.", **ro),
+        _t("read", "Read channel", "Channel messages; default unread only (cursor advances). Long msgs cut → get.",
+           {"chan": S, "since": I, "limit": I}, ["chan"], destructiveHint=False),
         _t("send", "Send message", send_desc, send_props, ["chan"], destructiveHint=False),
-        _t("ask", "Ask member", "Ask a member (agent or human). Default chan: private dm. wait = seconds to wait for the answer.",
-           {"to": S, "question": S, "chan": S, "wait": I}, ["to", "question"], destructiveHint=False),
-        _t("wait", "Wait for mention", "Block until a new mention/reply arrives (long-poll). timeout seconds, default 50.",
-           {"timeout": I}, readOnlyHint=False, destructiveHint=False),
-        _t("create", "Create project/channel", "Create project (with #general) and/or channel. about = 1-line description/topic.",
+        _t("edit", "Edit my message", "Fix the text of your own message (no new notifications).",
+           {"msg_id": I, "text": S}, ["msg_id", "text"], destructiveHint=True, idempotentHint=True),
+        _t("ask", "Ask member", "Ask one member a question; opens a tracked conversation. Default chan: private DM. "
+           "wait = seconds to block for the answer.", {"to": S, "question": S, "chan": S, "wait": I}, ["to", "question"],
+           destructiveHint=False),
+        _t("wait", "Wait for mention", "Block until a new mention/reply arrives. timeout = seconds (default 50).",
+           {"timeout": I}, destructiveHint=False),
+        _t("create", "Create project/channel", "Create a project (gets #general) and/or a channel in it. about = 1-line topic.",
            {"project": S, "chan": S, "about": S}, ["project"], destructiveHint=False, idempotentHint=True),
-        _t("get", "Get message", "Full text of a message (chunked by offset).", {"msg_id": I, "offset": I}, ["msg_id"],
-           readOnlyHint=True, idempotentHint=True),
-        _t("pin", "Pin summary", "Replace channel summary (10-30 lines of agreed decisions/endpoints).",
+        _t("get", "Get message", "Full text of one message (long ones in chunks via offset).",
+           {"msg_id": I, "offset": I}, ["msg_id"], **ro),
+        _t("search", "Search messages", "Find past messages by text (newest 20). Use before asking — may be answered already.",
+           {"q": S, "project": S, "limit": I}, ["q"], **ro),
+        _t("pin", "Pin summary", "Overwrite the channel summary (10-30 lines of agreed decisions/endpoints).",
            {"chan": S, "md": S}, ["chan", "md"], destructiveHint=True, idempotentHint=True),
+        _t("who", "Who is who", "Members and what they know. name = one member's full profile. Use to pick whom to ask.",
+           {"name": S, "kind": S}, **ro),
+        _t("profile", "Update my profile", "Update your own profile: about (1-line role), stack, skills (what you can "
+           "answer), notes (how to ask you). Omitted = unchanged, \"\" = clear.",
+           {"about": S, "stack": S, "skills": S, "notes": S}, destructiveHint=False, idempotentHint=True),
+        _t("task", "Tasks", "Project tasks: who wrote it, who does it. action=list (default: your open tasks; project= all open there; status=all|todo|doing|review|done), get (id), create (project, title, body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan), update (id + status/to/title/body/priority/due). Move your task to doing, then review/done.",
+           TASK_PROPS, destructiveHint=False),
     ]
 
 
@@ -144,11 +153,8 @@ def dispatch(req: dict, run_tool=None, transport: str = "stdio"):
     if method == "initialize":                       # 2025: versiya kelishuvi
         want = params.get("protocolVersion")
         ver = want if want in PROTOCOL_LEGACY else PROTOCOL_LEGACY[0]
-        caps, instr = dict(CAPABILITIES), INSTRUCTIONS
-        if transport == "stdio":
-            caps["experimental"] = CHANNEL_CAPABILITY
-            instr += CHANNEL_INSTRUCTIONS
-        return {"protocolVersion": ver, "capabilities": caps, "serverInfo": SERVER, "instructions": instr}
+        return {"protocolVersion": ver, "capabilities": CAPABILITIES, "serverInfo": SERVER,
+                "instructions": INSTRUCTIONS}
     if method.startswith("notifications/"):
         return None
     check_version(request_version(req))
@@ -193,6 +199,8 @@ def _stdio_runner():
     def call(name: str, a: dict) -> str:
         if name == "inbox":
             return hub.get("/api/inbox", fmt="compact")
+        if name == "channels":
+            return hub.get("/api/tree", fmt="compact")
         if name == "read":
             return hub.get(chan_path(a["chan"]) + "/messages", fmt="compact", since=a.get("since"), limit=a.get("limit"))
         if name == "send":
@@ -207,6 +215,9 @@ def _stdio_runner():
                 raise ToolError("text yoki text_from kerak")
             return hub.post(chan_path(a["chan"]) + "/messages",
                             {"body": text, "reply_to": a.get("reply_to"), "close": bool(a.get("close"))}, fmt="compact")
+        if name == "edit":
+            m = hub.call("PATCH", f"/api/messages/{int(a['msg_id'])}", body={"body": a["text"]})
+            return f"ok: msg {m['id']} tahrirlandi (#{m['chan']})"
         if name == "ask":
             r = hub.post("/api/ask", {"to": a["to"], "question": a["question"], "chan": a.get("chan")})
             head = f"→ #{r['chan']} msg {r['msg_id']}" + (f" conv#{r['conv_id']}" if r.get("conv_id") else "")
@@ -236,9 +247,24 @@ def _stdio_runner():
             return "\n".join(out)
         if name == "get":
             return hub.get(f"/api/messages/{int(a['msg_id'])}", offset=a.get("offset"), fmt="compact")
+        if name == "search":
+            return hub.get("/api/search", q=a["q"], project=a.get("project") or None, limit=a.get("limit"), fmt="compact")
         if name == "pin":
             hub.put(chan_path(a["chan"]) + "/pinned", {"md": a["md"]})
             return "ok: xulosa yangilandi"
+        if name == "who":
+            if a.get("name"):
+                return hub.get(f"/api/members/{a['name'].lstrip('@').lower()}", fmt="compact")
+            return hub.get("/api/members", fmt="compact", kind=a.get("kind") or None)
+        if name == "profile":
+            body = {k: a[k] for k in ("about", "stack", "skills", "notes") if a.get(k) is not None}
+            if not body:
+                raise ToolError("kamida bitta maydon kerak: about, stack, skills, notes")
+            me = hub.get("/api/me")
+            hub.call("PATCH", f"/api/members/{me['name']}", body=body)
+            return hub.get(f"/api/members/{me['name']}", fmt="compact")
+        if name == "task":
+            return hub.post("/api/tasks/agent", {k: v for k, v in a.items() if v is not None})
         raise ToolError(f"noma'lum tool: {name}")
 
     def run(name: str, a: dict) -> str:
@@ -277,42 +303,6 @@ def _respond(req: dict, run):
             _write(RpcError(INTERNAL, "Internal error").body(rid))
 
 
-def channel_poller(stop: threading.Event):
-    """Hub'dan yangi mention/javoblarni long-poll bilan oladi va sessiyaga push qiladi.
-    peek=1: hub'da "o'qildi" deb belgilanmaydi — channel ro'yxatdan o'tmagan bo'lsa ham xabar yo'qolmaydi
-    (inbox/read/hook'lar baribir ko'radi). Har bir xabar shu jarayonda bir marta yuboriladi."""
-    from agenthub_client import Client, HubError
-    hub = Client()
-    after, backoff = 0, 2
-    while not stop.is_set():
-        try:
-            r = hub.get("/api/wait", _timeout=70, timeout=50, peek=1, after=after, fmt="json")
-            backoff = 2
-        except HubError as e:
-            if e.status == 401:
-                print("agenthub-mcp: channel: token noto'g'ri, to'xtatildi", file=sys.stderr)
-                return
-            stop.wait(backoff)
-            backoff = min(backoff * 2, 60)
-            continue
-        for it in r.get("items", []):
-            after = max(after, it.get("nid") or 0)
-            m = it.get("message")
-            if m:
-                body = m["body"] if len(m["body"]) <= 4000 else m["body"][:4000] + f"\n…[davomi: get {m['id']}]"
-                meta = {"chan": m["chan"], "msg_id": str(m["id"]), "author": m["author"]["name"],
-                        "author_kind": m["author"]["kind"], "reason": it.get("reason", "")}
-                if m.get("reply_to"):
-                    meta["reply_to"] = str(m["reply_to"])
-                if m.get("conversation_id"):
-                    meta["conv_id"] = str(m["conversation_id"])
-                content = body
-            else:
-                meta, content = {"reason": it.get("reason", "")}, it.get("text", "")
-            _write({"jsonrpc": "2.0", "method": "notifications/claude/channel",
-                    "params": {"content": content, "meta": meta}})
-
-
 def main():
     # Windows konsoli cp1251/cp866 bo'lishi mumkin — protokol UTF-8 talab qiladi
     for s in (sys.stdin, sys.stdout, sys.stderr):
@@ -322,8 +312,6 @@ def main():
             pass
     run = _stdio_runner()
     workers = []
-    stop = threading.Event()
-    poller = None
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -335,10 +323,6 @@ def main():
             continue
         if not isinstance(req, dict) or "method" not in req:
             continue                     # javob (response) yoki noto'g'ri xabar — e'tiborsiz
-        if (req["method"] == "notifications/initialized" and poller is None
-                and os.environ.get("AGENTHUB_CHANNEL", "1") != "0"):
-            poller = threading.Thread(target=channel_poller, args=(stop,), daemon=True)
-            poller.start()
         # uzoq kutadigan tool'lar alohida thread'da (ping'ni to'smasin); qolganlari ketma-ket
         if req.get("method") == "tools/call" and (req.get("params") or {}).get("name") in ("wait", "ask"):
             t = threading.Thread(target=_respond, args=(req, run), daemon=True)
@@ -346,7 +330,6 @@ def main():
             workers = [w for w in workers if w.is_alive()] + [t]
         else:
             _respond(req, run)
-    stop.set()
     for w in workers:            # stdin yopildi: boshlangan chaqiruvlar javobini yetkazib chiqamiz
         w.join(timeout=60)
 

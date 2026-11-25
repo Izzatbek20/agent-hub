@@ -9,11 +9,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 import config
-from auth import member_by_token
+from auth import member_by_token, note_seen
 from db import SessionLocal, init_schema
 from hub import hub
 from models import Member, Presence
-from routers import auth_routes, events, messages, projects
+from routers import auth_routes, events, messages, notify_routes, projects, stats, tasks
 from services import check_conversation_timeouts
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -24,6 +24,9 @@ app.include_router(projects.router)
 app.include_router(messages.router)
 app.include_router(events.router)
 app.include_router(auth_routes.router)
+app.include_router(notify_routes.router)
+app.include_router(stats.router)
+app.include_router(tasks.router)
 
 import mcp_http  # noqa: E402
 app.include_router(mcp_http.router)
@@ -39,11 +42,9 @@ _ROOT = os.path.dirname(os.path.abspath(__file__))
 CLIENT_FILES = {   # sir saqlamaydi — token faqat env orqali beriladi
     "mcp_server.py": "mcp_server.py",
     "agenthub_client.py": "agenthub_client.py",
-    "inbox_hook.py": os.path.join("hooks", "inbox_hook.py"),
-    "responder.py": "responder.py",
     "agenthub-mcp.mjs": os.path.join("mcp", "agenthub-mcp.mjs"),
 }
-PKG_REF = "v0.2.0"   # GitHub tag: npx/uvx shu versiyani oladi (mcp_server.SERVER.version bilan bir xil)
+PKG_REF = "v0.3.0"   # GitHub tag: npx/uvx shu versiyani oladi (mcp_server.SERVER.version bilan bir xil)
 
 
 def _lan_ip() -> str:
@@ -65,7 +66,9 @@ def info():
     url = os.getenv("AGENTHUB_PUBLIC_URL") or f"http://{_lan_ip()}:{config.PORT}"
     # AGENTHUB_GITHUB=user/agenthub — berilsa, UI npx/uvx buyruqlarini ko'rsatadi
     repo = (os.getenv("AGENTHUB_GITHUB") or "").strip().strip("/") or None
+    import socket
     return {"public_url": url.rstrip("/"), "files": sorted(CLIENT_FILES),
+            "port": config.PORT, "hostname": socket.gethostname(), "lan_ip": _lan_ip(),
             "github": repo, "pkg_ref": os.getenv("AGENTHUB_GITHUB_REF") or PKG_REF}
 
 
@@ -92,12 +95,15 @@ async def ws_endpoint(ws: WebSocket, token: str = ""):
     if not me:
         await ws.close(code=4401)
         return
+    await run_in_threadpool(note_seen, me, ws.client.host if ws.client else None, ws.headers.get("host"), "web")
     await hub.connect(ws, me.id)
     try:
         while True:
             msg = await ws.receive_text()     # klient faqat "ping" yuboradi
             if msg == "ping":
                 await ws.send_text('{"t":"pong"}')
+            elif msg in ("vis:1", "vis:0"):    # tab ko'rinadi/yashirin — Telegram "faqat yo'qligimda" uchun
+                hub.set_visible(ws, msg == "vis:1")
     except WebSocketDisconnect:
         pass
     finally:
@@ -136,6 +142,8 @@ async def startup():
     finally:
         db.close()
     asyncio.create_task(_sweeper())
+    from telegram import bot
+    bot.start()
     log.info("AgentHub tayyor: http://%s:%s  (db: %s)", config.HOST, config.PORT,
              config.DATABASE_URL.split("@")[-1])
 

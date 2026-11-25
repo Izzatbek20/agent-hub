@@ -11,10 +11,10 @@ import config
 from auth import current_member
 from db import get_db
 from hub import hub
-from models import Channel, ChannelMember, Member, Message, Notification, Project
-from schemas import ChannelIn, NotifyIn, PinIn, ProjectIn, ReadIn
+from models import Channel, ChannelMember, Conversation, Event, Member, Message, Notification, Project, Task
+from schemas import ArchiveIn, ChannelIn, ChannelPatch, NotifyIn, PinIn, ProjectIn, ProjectPatch, ReadIn
 from services import (addr, check_slug, emit_event, get_channel, get_project, iso, members_map,
-                      membership)
+                      membership, purge_channels, purge_messages)
 
 router = APIRouter(prefix="/api")
 
@@ -26,7 +26,8 @@ def project_json(p: Project) -> dict:
 def channel_json(p: Project, c: Channel, unread: int = 0, mentions: int = 0, joined: bool = False,
                  last_id: int = 0) -> dict:
     return {"id": c.id, "project": p.slug, "slug": c.slug, "addr": addr(p, c), "topic": c.topic,
-            "unread": unread, "mentions": mentions, "joined": joined, "last_id": last_id}
+            "unread": unread, "mentions": mentions, "joined": joined, "last_id": last_id,
+            "archived": bool(c.archived_at)}
 
 
 def create_project(db: Session, me: Member, body: ProjectIn) -> Project:
@@ -106,25 +107,45 @@ def list_channels(project: str, fmt: str = "json", me: Member = Depends(current_
         lines = []
         for c in chans:
             u = unread.get(c.id, 0)
-            lines.append(f"#{addr(p, c)}" + (f" ({u} yangi)" if u else "") + (f" — {c.topic}" if c.topic else ""))
+            lines.append(f"#{addr(p, c)}" + (" (arxiv, faqat o'qish)" if c.archived_at else "")
+                         + (f" ({u} yangi)" if u else "") + (f" — {c.topic}" if c.topic else ""))
         return PlainTextResponse("\n".join(lines) or "kanal yo'q")
     return [channel_json(p, c, unread.get(c.id, 0), mentions.get(c.id, 0), c.id in joined, last.get(c.id, 0))
             for c in chans]
 
 
 @router.get("/tree")
-def tree(me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    """UI sidebar uchun: hamma projectlar va kanallar bitta so'rovda."""
+def tree(fmt: str = "json", me: Member = Depends(current_member), db: Session = Depends(get_db)):
+    """UI sidebar uchun: hamma projectlar va kanallar bitta so'rovda. fmt=compact — agentlar uchun matn."""
     unread, mentions, joined, last = _unread_maps(db, me)
+    notify = dict(db.query(ChannelMember.channel_id, ChannelMember.notify).filter(ChannelMember.member_id == me.id).all())
     chans = db.query(Channel).order_by(Channel.slug).all()
     by_p = {}
     for c in chans:
         by_p.setdefault(c.project_id, []).append(c)
+    if fmt == "compact":
+        # agent uchun: arxiv kanallar va begona DM'lar ko'rsatilmaydi (nofaol/keraksiz)
+        lines, hidden = [], 0
+        for p in db.query(Project).order_by(Project.slug).all():
+            cs = [c for c in by_p.get(p.id, []) if p.slug != "dm" or c.id in joined]
+            hidden += sum(1 for c in cs if c.archived_at)
+            cs = [c for c in cs if not c.archived_at]
+            if not cs:
+                continue
+            lines.append(p.slug + (f" — {p.about}" if p.about else ""))
+            for c in cs:
+                u, m = unread.get(c.id, 0), mentions.get(c.id, 0)
+                bits = (["a'zo"] if c.id in joined else []) + ([f"{u} yangi"] if u else []) + ([f"@{m}"] if m else [])
+                lines.append(f"  #{addr(p, c)}" + (f" [{', '.join(bits)}]" if bits else "")
+                             + (f" — {c.topic}" if c.topic else ""))
+        if hidden:
+            lines.append(f"(+{hidden} arxivlangan kanal — read bilan o'qish mumkin)")
+        return PlainTextResponse("\n".join(lines) or "kanal yo'q")
     out = []
     for p in db.query(Project).order_by(Project.slug).all():
         d = project_json(p)
-        d["channels"] = [channel_json(p, c, unread.get(c.id, 0), mentions.get(c.id, 0), c.id in joined,
-                                      last.get(c.id, 0)) for c in by_p.get(p.id, [])]
+        d["channels"] = [{**channel_json(p, c, unread.get(c.id, 0), mentions.get(c.id, 0), c.id in joined,
+                                         last.get(c.id, 0)), "notify": notify.get(c.id)} for c in by_p.get(p.id, [])]
         out.append(d)
     return out
 
@@ -164,6 +185,30 @@ def leave(project: str, chan: str, me: Member = Depends(current_member), db: Ses
     return {"ok": True}
 
 
+@router.post("/channels/{project}/{chan}/members/{name}/remove")
+def remove_member(project: str, chan: str, name: str, me: Member = Depends(current_member),
+                  db: Session = Depends(get_db)):
+    """Odam istalgan a'zoni kanaldan chiqaradi (o'zini ham). Eslatma: kimnidir @mention qilsangiz, u qayta qo'shiladi."""
+    p, c = get_channel(db, project, chan)
+    m = db.query(Member).filter(Member.name == name.lstrip("@").lower(), Member.deleted_at.is_(None)).first()
+    if not m:
+        raise HTTPException(404, f"'{name}' degan a'zo yo'q")
+    if me.kind != "human" and m.id != me.id:
+        raise HTTPException(403, "agent faqat o'zini kanaldan chiqara oladi")
+    cm = db.get(ChannelMember, (c.id, m.id))
+    if cm:
+        db.delete(cm)
+        (db.query(Notification).filter(Notification.member_id == m.id, Notification.channel_id == c.id,
+                                       Notification.seen.is_(False))
+         .update({"seen": True}, synchronize_session=False))
+        if m.id == me.id:
+            emit_event(db, "member.left", p.id, c.id, None, me.id, {"member": me.name})
+        else:
+            emit_event(db, "member.removed", p.id, c.id, None, me.id, {"member": m.name, "kind": m.kind})
+        db.commit()
+    return {"ok": True}
+
+
 @router.put("/channels/{project}/{chan}/notify")
 def set_notify(project: str, chan: str, body: NotifyIn, me: Member = Depends(current_member),
                db: Session = Depends(get_db)):
@@ -194,6 +239,8 @@ def mark_read(project: str, chan: str, body: ReadIn, me: Member = Depends(curren
 def put_pinned(project: str, chan: str, body: PinIn, me: Member = Depends(current_member),
                db: Session = Depends(get_db)):
     p, c = get_channel(db, project, chan)
+    if c.archived_at:
+        raise HTTPException(423, f"#{addr(p, c)} arxivlangan — xulosani o'zgartirib bo'lmaydi")
     md = (body.md or "").strip()
     if len(md.encode()) > config.PIN_MAX_BYTES:
         raise HTTPException(413, f"xulosa {config.PIN_MAX_BYTES // 1024} KB dan katta")
@@ -213,3 +260,106 @@ def put_pinned(project: str, chan: str, body: PinIn, me: Member = Depends(curren
                 "lines": len(md.splitlines()), "at": datetime.utcnow().isoformat() + "Z"})
     db.commit()
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ boshqarish: nomlash, tozalash, o'chirish
+def _human(me: Member):
+    if me.kind != "human":
+        raise HTTPException(403, "kanal/projectni faqat odamlar boshqaradi")
+
+
+@router.patch("/channels/{project}/{chan}")
+def patch_channel(project: str, chan: str, body: ChannelPatch, me: Member = Depends(current_member),
+                  db: Session = Depends(get_db)):
+    _human(me)
+    p, c = get_channel(db, project, chan)
+    old = addr(p, c)
+    if body.slug is not None:
+        slug = check_slug(body.slug, "kanal slug")
+        if slug != c.slug:
+            if db.query(Channel).filter(Channel.project_id == p.id, Channel.slug == slug).first():
+                raise HTTPException(409, f"kanal '{p.slug}/{slug}' allaqachon bor")
+            c.slug = slug
+    if body.topic is not None:
+        c.topic = body.topic.strip() or None
+    emit_event(db, "channel.updated", p.id, c.id, None, me.id, {"chan": addr(p, c), "old": old, "topic": c.topic})
+    db.commit()
+    return channel_json(p, c, joined=bool(db.get(ChannelMember, (c.id, me.id))))
+
+
+@router.post("/channels/{project}/{chan}/clear")
+def clear_channel(project: str, chan: str, me: Member = Depends(current_member), db: Session = Depends(get_db)):
+    """Kanaldagi barcha xabarlarni o'chiradi (kanal, a'zolar va xulosa qoladi)."""
+    _human(me)
+    p, c = get_channel(db, project, chan)
+    n = purge_messages(db, [c.id])
+    db.query(Conversation).filter(Conversation.channel_id == c.id).delete(synchronize_session=False)
+    db.query(ChannelMember).filter(ChannelMember.channel_id == c.id).update({"last_read_id": 0}, synchronize_session=False)
+    # eski suhbat/xabar hodisalari ham kanal ichida ko'rinmasin
+    db.query(Event).filter(Event.channel_id == c.id, Event.type.like("conv.%")).delete(synchronize_session=False)
+    emit_event(db, "channel.cleared", p.id, c.id, None, me.id, {"chan": addr(p, c), "count": n})
+    hub.queue(db, {"t": "channel_clear", "channel_id": c.id})
+    db.commit()
+    return {"ok": True, "deleted": n}
+
+
+@router.delete("/channels/{project}/{chan}")
+def delete_channel(project: str, chan: str, me: Member = Depends(current_member), db: Session = Depends(get_db)):
+    _human(me)
+    p, c = get_channel(db, project, chan)
+    a = addr(p, c)
+    purge_channels(db, [c.id])
+    emit_event(db, "channel.deleted", p.id, None, None, me.id, {"chan": a})
+    db.commit()
+    return {"ok": True}
+
+
+@router.patch("/projects/{project}")
+def patch_project(project: str, body: ProjectPatch, me: Member = Depends(current_member), db: Session = Depends(get_db)):
+    _human(me)
+    p = get_project(db, project)
+    old = p.slug
+    if body.slug is not None:
+        slug = check_slug(body.slug, "project slug")
+        if slug != p.slug:
+            if p.slug == "dm":
+                raise HTTPException(422, "'dm' projectining slug'ini o'zgartirib bo'lmaydi (ask() shuni ishlatadi)")
+            if db.query(Project).filter(Project.slug == slug).first():
+                raise HTTPException(409, f"project '{slug}' allaqachon bor")
+            p.slug = slug
+    if body.name is not None:
+        p.name = body.name.strip() or p.slug
+    if body.about is not None:
+        p.about = body.about.strip() or None
+    emit_event(db, "project.updated", p.id, None, None, me.id, {"project": p.slug, "old": old, "name": p.name})
+    db.commit()
+    return project_json(p)
+
+
+@router.delete("/projects/{project}")
+def delete_project(project: str, me: Member = Depends(current_member), db: Session = Depends(get_db)):
+    _human(me)
+    p = get_project(db, project)
+    ids = [r[0] for r in db.query(Channel.id).filter(Channel.project_id == p.id)]
+    purge_channels(db, ids)
+    db.query(Task).filter(Task.project_id == p.id).delete(synchronize_session=False)
+    db.query(Event).filter(Event.project_id == p.id).delete(synchronize_session=False)
+    slug, name = p.slug, p.name
+    db.delete(p)
+    emit_event(db, "project.deleted", None, None, None, me.id, {"project": slug, "name": name})
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/channels/{project}/{chan}/archive")
+def archive_channel(project: str, chan: str, body: ArchiveIn, me: Member = Depends(current_member),
+                    db: Session = Depends(get_db)):
+    """Arxivlash: xabarlar saqlanadi, lekin yozib bo'lmaydi; sidebar'da "Arxiv" ostiga tushadi."""
+    _human(me)
+    p, c = get_channel(db, project, chan)
+    if bool(c.archived_at) != body.archived:
+        c.archived_at = datetime.utcnow() if body.archived else None
+        emit_event(db, "channel.archived" if body.archived else "channel.unarchived", p.id, c.id, None, me.id,
+                   {"chan": addr(p, c)})
+        db.commit()
+    return channel_json(p, c, joined=bool(db.get(ChannelMember, (c.id, me.id))))

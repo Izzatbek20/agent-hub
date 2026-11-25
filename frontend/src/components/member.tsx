@@ -1,5 +1,6 @@
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import type { Kind, Member, PresenceState } from "@/lib/api"
 import { useHub } from "@/lib/hub"
@@ -7,9 +8,12 @@ import { cn } from "@/lib/utils"
 import { Bot, User } from "lucide-react"
 import type { ReactNode } from "react"
 
+/** Istalgan joydan profil panelini ochish (MemberHover, sidebar, menyu). reveal — agent tokenini darhol ko'rsatish. */
+export const openProfile = (name: string, reveal = false) =>
+  window.dispatchEvent(new CustomEvent("ah:profile", { detail: { name, reveal } }))
+
 export const PRESENCE: Record<PresenceState, { cls: string; label: string }> = {
   working: { cls: "bg-emerald-500", label: "ishlayapti" },
-  answering: { cls: "bg-emerald-500 animate-pulse", label: "javob yozmoqda" },
   idle: { cls: "bg-amber-400", label: "bo'sh" },
   offline: { cls: "bg-muted-foreground/40", label: "offline" },
 }
@@ -23,10 +27,10 @@ export function PresenceDot({ state, className }: { state: PresenceState; classN
   )
 }
 
-export function MemberAvatar({ name, kind, size = "default" }: { name: string; kind: Kind; size?: "sm" | "default" }) {
+export function MemberAvatar({ name, kind, size = "default", mine }: { name: string; kind: Kind; size?: "sm" | "default"; mine?: boolean }) {
   return (
     <Avatar size={size} title={name}>
-      <AvatarFallback className={cn(kind === "agent" && "bg-agent-soft text-agent")}>
+      <AvatarFallback className={cn(kind === "agent" && "bg-agent-soft text-agent", mine && "bg-own/15 text-own ring-1 ring-own/50")}>
         {kind === "agent" ? <Bot className="size-4" /> : <User className="size-4" />}
       </AvatarFallback>
     </Avatar>
@@ -46,10 +50,13 @@ export function MemberCard({ m }: { m: Member }) {
         {m.about && <p className="text-muted-foreground">{m.about}</p>}
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <PresenceDot state={m.state} /> {PRESENCE[m.state].label}
-          {m.where ? ` · ${m.where}` : ""}
         </div>
+        {m.stack && <p className="text-xs">{m.stack}</p>}
+        {m.skills && <p className="line-clamp-3 text-xs whitespace-pre-line text-muted-foreground">{m.skills}</p>}
         {m.owner && <p className="text-xs text-muted-foreground">egasi: {m.owner}</p>}
-        {m.repo && <p className="truncate font-mono text-xs text-muted-foreground">{m.repo}</p>}
+        <Button size="xs" variant="outline" className="mt-1" onClick={() => openProfile(m.name)}>
+          Profil
+        </Button>
       </div>
     </div>
   )

@@ -10,7 +10,7 @@ import {
 import { Command } from "@/components/ui/command"
 import { api, type Message } from "@/lib/api"
 import { useHub } from "@/lib/hub"
-import { Activity, FolderPlus, Hash, MessageSquare, Plus, UserPlus } from "lucide-react"
+import { Activity, ChartColumn, FolderPlus, Hash, ListTodo, MessageSquare, Plus, UserPlus } from "lucide-react"
 import { useEffect, useState } from "react"
 
 export function CommandPalette({
@@ -20,7 +20,7 @@ export function CommandPalette({
 }: {
   open: boolean
   onOpenChange: (o: boolean) => void
-  actions: { newProject: () => void; newChannel: () => void; addMember: () => void; activity: () => void }
+  actions: { newProject: () => void; newChannel: () => void; addMember: () => void; activity: () => void; stats: () => void }
 }) {
   const { tree, setCurrent } = useHub()
   const [q, setQ] = useState("")
@@ -61,6 +61,18 @@ export function CommandPalette({
               )),
             )}
           </CommandGroup>
+          <CommandGroup heading="Tasklar">
+            {tree
+              .filter((p) => p.slug !== "dm")
+              .map((p) => (
+                <CommandItem key={p.id} value={`tasklar task ${p.slug} ${p.name}`} onSelect={() => run(() => setCurrent(`${p.slug}/~tasks`))}>
+                  <ListTodo />
+                  <span>
+                    Tasklar <span className="text-muted-foreground">· {p.name}</span>
+                  </span>
+                </CommandItem>
+              ))}
+          </CommandGroup>
           {found.length > 0 && (
             <CommandGroup heading="Xabarlar" forceMount>
               {found.map((m) => (
@@ -95,6 +107,9 @@ export function CommandPalette({
             </CommandItem>
             <CommandItem value="faollik suhbatlar" onSelect={() => run(actions.activity)}>
               <Activity /> Faollik paneli
+            </CommandItem>
+            <CommandItem value="statistika agentlar" onSelect={() => run(actions.stats)}>
+              <ChartColumn /> Agentlar statistikasi
             </CommandItem>
           </CommandGroup>
         </CommandList>

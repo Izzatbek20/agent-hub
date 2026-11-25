@@ -1,6 +1,7 @@
 // Ilova holati: a'zolar, kanallar daraxti, xabarlar, hodisalar, suhbatlar, real-time.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
+import { notifyBrowser, plain, toastEvent, toastMessage } from "@/components/Notify"
 import {
   api,
   connectWs,
@@ -9,15 +10,11 @@ import {
   type Member,
   type Message,
   type ProjectNode,
+  type Task,
   type WsPayload,
 } from "./api"
 import { eventText } from "./events"
-import { prefs } from "./prefs"
-
-interface Typing {
-  name: string
-  until: number
-}
+import { eventWanted, messageReason, PHRASE, setRules } from "./notify"
 
 interface HubState {
   me: Member
@@ -27,7 +24,8 @@ interface HubState {
   messages: Record<number, Message[]>
   events: HubEvent[]
   convs: Record<number, Conversation>
-  typing: Record<string, Typing[]>
+  /** ochiq tasklar (todo/doing/review) — sidebar sonlari uchun */
+  openTasks: Task[]
   current: string | null
   setCurrent: (addr: string | null) => void
   loadChannel: (addr: string, channelId: number) => Promise<void>
@@ -39,6 +37,8 @@ interface HubState {
 }
 
 const Ctx = createContext<HubState | null>(null)
+/** A'zo nomlari (bo'shliq bilan) — faqat nomlar o'zgarganda yangilanadi, Markdown mention'larni shu bilan tekshiradi. */
+export const NamesCtx = createContext<string>("")
 
 export function useHub() {
   const c = useContext(Ctx)
@@ -46,15 +46,6 @@ export function useHub() {
   return c
 }
 
-const notifyBrowser = (title: string, body: string) => {
-  try {
-    if ("Notification" in window && Notification.permission === "granted" && document.hidden) {
-      new Notification(title, { body, tag: title + body })
-    }
-  } catch {
-    /* qo'llab-quvvatlanmaydi */
-  }
-}
 
 function readHash(): string | null {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, "")).split("?")[0]
@@ -68,15 +59,15 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
   const [messages, setMessages] = useState<Record<number, Message[]>>({})
   const [events, setEvents] = useState<HubEvent[]>([])
   const [convs, setConvs] = useState<Record<number, Conversation>>({})
-  const [typing, setTyping] = useState<Record<string, Typing[]>>({})
+  const [openTasks, setOpenTasks] = useState<Task[]>([])
   const [current, setCurrentState] = useState<string | null>(readHash())
 
-  const state = useRef({ messages, tree, current })
-  state.current = { messages, tree, current }
+  const state = useRef({ messages, tree, current, members })
+  state.current = { messages, tree, current, members }
 
   const setCurrent = useCallback((addr: string | null) => {
     setCurrentState(addr)
-    if (addr) history.replaceState(null, "", `#/${addr}`)
+    history.replaceState(null, "", addr ? `#/${addr}` : location.pathname)
   }, [])
 
   useEffect(() => {
@@ -149,7 +140,6 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
       if (p.t === "message") {
         const m = p.message
         mergeMessages(m.channel_id, [m])
-        setTyping((t) => ({ ...t, [m.chan]: (t[m.chan] ?? []).filter((x) => x.name !== m.author.name) }))
         const mine = m.author.id === me.id
         const isCurrent = state.current.current === m.chan && !document.hidden
         if (!mine) {
@@ -168,57 +158,74 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
               ),
             })),
           )
-          if (m.mentions.includes(me.name)) {
-            const who = m.author.name
-            if (!isCurrent) toast(`${who} sizni belgiladi`, { description: `#${m.chan}: ${m.body.slice(0, 120)}` })
-            notifyBrowser(`${who} → #${m.chan}`, m.body.slice(0, 200))
+          // menga tegishli: @mention yoki mening xabarimga javob. Kanalda "O'chiq" bo'lsa — jim.
+          const parent = m.reply_to ? state.current.messages[m.channel_id]?.find((x) => x.id === m.reply_to) : undefined
+          const reason = messageReason(m, me, state.current.tree, state.current.members, parent)
+          if (reason) {
+            if (!isCurrent) toastMessage(m, reason)
+            notifyBrowser(
+              `${m.author.name} ${PHRASE[reason]} · #${m.chan}`,
+              plain(m.body, 200),
+              m.chan,
+              m.id,
+            )
           }
         }
+      } else if (p.t === "message_edit") {
+        mergeMessages(p.message.channel_id, [p.message])
+      } else if (p.t === "message_delete") {
+        const gone = new Set(p.ids)
+        setMessages((prev) =>
+          prev[p.channel_id] ? { ...prev, [p.channel_id]: prev[p.channel_id].filter((m) => !gone.has(m.id)) } : prev,
+        )
+      } else if (p.t === "channel_clear") {
+        setMessages((prev) => ({ ...prev, [p.channel_id]: [] }))
+        setEvents((prev) => prev.filter((e) => !(e.channel_id === p.channel_id && e.type.startsWith("conv."))))
       } else if (p.t === "event") {
         const e = p.event
         addEvents([e])
-        if (e.type === "agent.working" && e.data.where && e.actor) {
-          setTyping((t) => ({
-            ...t,
-            [e.data.where]: [
-              ...(t[e.data.where] ?? []).filter((x) => x.name !== e.actor),
-              { name: e.actor!, until: Date.now() + 5 * 60_000 },
-            ],
-          }))
-        }
         if (["project.created", "channel.created"].includes(e.type)) refreshTree()
-        if (e.type === "member.created") refreshMembers()
-        const important = ["conv.needs_human", "conv.failed", "agent.limit", "agent.blocked"].includes(e.type)
-        if (important && prefs.wants(e, state.current.tree, me)) {
-          const { text } = eventText(e)
-          const fn = e.type === "conv.needs_human" ? toast.warning : toast.error
-          fn(text)
-          notifyBrowser("AgentHub", text)
+        if (["project.updated", "project.deleted", "channel.updated", "channel.deleted", "channel.archived", "channel.unarchived"].includes(e.type)) {
+          refreshTree()
+          // ochiq kanal qayta nomlansa — yangi manzilga o'tamiz; o'chirilsa — yopamiz
+          const cur = state.current.current
+          if (cur && e.type === "channel.updated" && e.data.old === cur && e.data.chan !== cur) setCurrent(e.data.chan)
+          if (cur && e.type === "channel.deleted" && e.data.chan === cur) setCurrent(null)
+          if (cur && e.type === "project.updated" && e.data.old !== e.data.project && cur.startsWith(`${e.data.old}/`))
+            setCurrent(`${e.data.project}/${cur.slice(e.data.old.length + 1)}`)
+          if (cur && e.type === "project.deleted" && cur.startsWith(`${e.data.project}/`)) setCurrent(null)
         }
+        if (["member.created", "member.updated", "member.deleted"].includes(e.type)) refreshMembers()
+        if (eventWanted(e, me, state.current.tree, state.current.members)) {
+          const chan = state.current.tree.flatMap((pr) => pr.channels).find((c) => c.id === e.channel_id)?.addr
+          toastEvent(e, chan)
+          if (e.type.startsWith("task.")) notifyBrowser("AgentHub · task", eventText(e).text)
+          else notifyBrowser(e.type === "conv.needs_human" ? "AgentHub · odam kerak" : "AgentHub", eventText(e).text, chan)
+        }
+      } else if (p.t === "task") {
+        const t = p.task as Task
+        setOpenTasks((list) => {
+          const rest = list.filter((x) => x.id !== t.id)
+          return !p.deleted && ["todo", "doing", "review"].includes(t.status) ? [...rest, t] : rest
+        })
+        window.dispatchEvent(new CustomEvent("ah:task", { detail: p }))
       } else if (p.t === "conv") {
         setConvs((c) => ({ ...c, [p.conv.id]: p.conv }))
       } else if (p.t === "presence") {
-        setMembers((ms) =>
-          ms[p.name] ? { ...ms, [p.name]: { ...ms[p.name], state: p.state, where: p.where } } : ms,
-        )
-        if (p.state !== "answering") {
-          setTyping((t) => {
-            const out: Record<string, Typing[]> = {}
-            for (const [k, v] of Object.entries(t)) out[k] = v.filter((x) => x.name !== p.name)
-            return out
-          })
-        }
+        setMembers((ms) => (ms[p.name] ? { ...ms, [p.name]: { ...ms[p.name], state: p.state } } : ms))
       }
     },
-    [me, mergeMessages, addEvents, refreshTree, refreshMembers],
+    [me, mergeMessages, addEvents, refreshTree, refreshMembers, setCurrent],
   )
 
   const resync = useCallback(async () => {
     await Promise.all([refreshTree(), refreshMembers()])
+    api.notifyState().then((s) => setRules(s.rules)).catch(() => {})
     const open = await api.conversations("open")
     const recent = await api.conversations("all")
     setConvs(Object.fromEntries([...recent, ...open].map((c) => [c.id, c])))
     addEvents(await api.events({ limit: 150 }))
+    api.tasks({ status: "open" }).then(setOpenTasks).catch(() => {})
     // uzilish paytida o'tkazib yuborilgan xabarlar: since=last_id
     const t = state.current.tree
     for (const [cid, list] of Object.entries(state.current.messages)) {
@@ -239,23 +246,6 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
     })
   }, [onWs, resync])
 
-  // eskirgan typing'larni tozalash
-  useEffect(() => {
-    const t = setInterval(() => {
-      const now = Date.now()
-      setTyping((ty) => {
-        let changed = false
-        const out: Record<string, Typing[]> = {}
-        for (const [k, v] of Object.entries(ty)) {
-          out[k] = v.filter((x) => x.until > now)
-          if (out[k].length !== v.length) changed = true
-        }
-        return changed ? out : ty
-      })
-    }, 10_000)
-    return () => clearInterval(t)
-  }, [])
-
   const value = useMemo<HubState>(
     () => ({
       me,
@@ -265,7 +255,7 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
       messages,
       events,
       convs,
-      typing,
+      openTasks,
       current,
       setCurrent,
       loadChannel,
@@ -275,8 +265,13 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
       markRead,
       addEvents,
     }),
-    [me, members, tree, connected, messages, events, convs, typing, current, setCurrent, loadChannel, loadOlder,
+    [me, members, tree, connected, messages, events, convs, openTasks, current, setCurrent, loadChannel, loadOlder,
      refreshTree, refreshMembers, markRead, addEvents],
   )
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+  const names = useMemo(() => Object.keys(members).sort().join(" "), [members])
+  return (
+    <Ctx.Provider value={value}>
+      <NamesCtx.Provider value={names}>{children}</NamesCtx.Provider>
+    </Ctx.Provider>
+  )
 }

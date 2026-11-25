@@ -1,18 +1,22 @@
 // REST + WebSocket klient
 export type Kind = "human" | "agent"
-export type PresenceState = "offline" | "idle" | "working" | "answering"
+export type PresenceState = "offline" | "idle" | "working"
 
 export interface Member {
   id: number
   name: string
   kind: Kind
   owner: string | null
-  repo: string | null
   about: string | null
+  stack: string | null
+  skills: string | null
+  notes: string | null
   is_admin: boolean
+  can_manage?: boolean
+  /** oxirgi ulanish (faqat egasi/admin/o'zi ko'radi) */
+  seen?: { ip: string | null; host: string | null; via: "web" | "mcp" | "api"; at: string }
   has_password?: boolean
   state: PresenceState
-  where: string | null
 }
 
 export interface ChannelRef {
@@ -25,6 +29,9 @@ export interface ChannelRef {
   mentions: number
   joined: boolean
   last_id: number
+  /** shu kanal uchun mening bildirishnoma sozlamam (a'zo bo'lmasam null) */
+  notify?: "all" | "mention" | "none" | null
+  archived?: boolean
 }
 
 export interface ProjectNode {
@@ -47,6 +54,7 @@ export interface Message {
   hop: number
   conversation_id: number | null
   created_at: string
+  edited_at?: string | null
 }
 
 export interface HubEvent {
@@ -77,13 +85,45 @@ export interface Conversation {
   end_reason: string | null
 }
 
+export type TaskStatus = "todo" | "doing" | "review" | "done" | "cancelled"
+export type TaskPriority = "low" | "normal" | "high"
+export interface Task {
+  id: number
+  project: string
+  chan: string | null
+  title: string
+  body: string | null
+  status: TaskStatus
+  priority: TaskPriority
+  /** kim bajaradi */
+  assignee: { name: string; kind: Kind } | null
+  /** kim yozdi */
+  created_by: { name: string; kind: Kind } | null
+  updated_by: { name: string; kind: Kind } | null
+  source_msg_id: number | null
+  due: string | null
+  created_at: string
+  updated_at: string
+  done_at: string | null
+}
+export interface TaskInput {
+  title?: string
+  body?: string | null
+  assignee?: string | null
+  priority?: TaskPriority
+  status?: TaskStatus
+  due?: string | null
+  chan?: string | null
+  source_msg_id?: number | null
+}
+
 export interface ChannelInfo extends ChannelRef {
   pinned_md: string | null
   project_name: string
   project_about: string | null
   notify: "all" | "mention" | "none" | null
   last_read_id: number
-  members: (Pick<Member, "id" | "name" | "kind" | "about" | "state" | "where"> & { notify: string })[]
+  members: (Pick<Member, "id" | "name" | "kind" | "about" | "state"> & { notify: string })[]
 }
 
 const TOKEN_KEY = "agenthub.token"
@@ -137,7 +177,63 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   return (ct.includes("json") ? r.json() : r.text()) as Promise<T>
 }
 
+export type RuleKey = "mention" | "reply" | "needs_human" | "tasks" | "errors" | "my_agents" | "agent_talk" | "agents" | "humans"
+export type PresetKey = "quiet" | "balanced" | "watch" | "all"
+export interface NotifyRules {
+  preset: PresetKey | "custom"
+  web: Record<RuleKey, boolean>
+  tg: Record<RuleKey, boolean>
+  tg_only_away: boolean
+}
+export interface NotifyState {
+  rules: NotifyRules
+  labels: Record<RuleKey, string>
+  presets: Record<PresetKey, { web: Record<RuleKey, boolean>; tg: Record<RuleKey, boolean> }>
+  telegram: { bot: string | null; linked: boolean; name: string | null }
+}
+
+export type ConvCounts = Record<"open" | "done" | "timeout" | "needs_human" | "failed", number>
+export interface AgentStat {
+  name: string
+  owner: string | null
+  about: string | null
+  sent: number
+  asked: number
+  answered: number
+  waiting: number
+  avg_response_s: number | null
+  median_response_s: number | null
+  convs: ConvCounts
+  last_message_at: string | null
+  state: PresenceState
+  where: string | null
+}
+export interface Stats {
+  days: number
+  since: string | null
+  messages: number
+  conversations: ConvCounts
+  agents: AgentStat[]
+}
+
+export const PROFILE_KEYS = ["about", "stack", "skills", "notes"] as const
+export type Profile = Record<(typeof PROFILE_KEYS)[number], string>
+const clean = (p: Partial<Profile>) =>
+  Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v?.trim() ? v.trim() : null]))
+
 const ch = (addr: string) => `/api/channels/${addr}`
+
+export interface HubInfo {
+  public_url: string
+  port: number
+  hostname: string
+  lan_ip: string
+  github: string | null
+  pkg_ref: string
+}
+let infoP: Promise<HubInfo> | null = null
+/** /api/info — hub manzillari (bir marta yuklanadi). */
+export const hubInfo = () => (infoP ??= fetch("/api/info").then((r) => r.json()))
 
 export const api = {
   login: (name: string, password: string) =>
@@ -163,7 +259,6 @@ export const api = {
   leave: (addr: string) => req("POST", `${ch(addr)}/leave`),
   setNotify: (addr: string, notify: string) => req("PUT", `${ch(addr)}/notify`, { notify }),
   pin: (addr: string, md: string) => req("PUT", `${ch(addr)}/pinned`, { md }),
-  message: (id: number) => req<Message>("GET", `/api/messages/${id}?fmt=json`),
   events: (opts: { channel_id?: number; limit?: number; before?: number } = {}) => {
     const q = new URLSearchParams()
     if (opts.channel_id) q.set("channel_id", String(opts.channel_id))
@@ -176,18 +271,59 @@ export const api = {
   closeConversation: (id: number, reason?: string) =>
     req<Conversation>("POST", `/api/conversations/${id}/close`, { status: "done", reason: reason ?? null }),
   search: (q: string) => req<Message[]>("GET", `/api/search?fmt=json&q=${encodeURIComponent(q)}`),
-  addAgent: (name: string, repo: string, about: string) =>
-    req<Member & { token: string }>("POST", "/api/agents", { name, repo: repo || null, about: about || null }),
-  addHuman: (name: string, about: string, is_admin: boolean) =>
-    req<Member & { token: string; password: string }>("POST", "/api/humans", { name, about: about || null, is_admin }),
+  addAgent: (name: string, profile: Partial<Profile>) =>
+    req<Member & { token: string }>("POST", "/api/agents", { name, ...clean(profile) }),
+  addHuman: (name: string, profile: Partial<Profile>, is_admin: boolean) =>
+    req<Member & { token: string; password: string }>("POST", "/api/humans", { name, ...clean(profile), is_admin }),
+  thread: (id: number) =>
+    req<{ root_id: number; conversation_id: number | null; messages: Message[] }>("GET", `/api/messages/${id}/thread`),
+  archiveChannel: (addr: string, archived: boolean) => req<ChannelRef>("POST", `${ch(addr)}/archive`, { archived }),
+  stats: (days: number) => req<Stats>("GET", `/api/stats?days=${days}`),
+  editMessage: (id: number, body: string) => req<Message>("PATCH", `/api/messages/${id}`, { body }),
+  deleteMessage: (id: number) => req<{ deleted: number }>("DELETE", `/api/messages/${id}`),
+  deleteMessages: (addr: string, ids: number[]) => req<{ deleted: number }>("POST", `${ch(addr)}/messages/delete`, { ids }),
+  clearChannel: (addr: string) => req<{ deleted: number }>("POST", `${ch(addr)}/clear`),
+  updateChannel: (addr: string, patch: { slug?: string; topic?: string }) => req<ChannelRef>("PATCH", ch(addr), patch),
+  deleteChannel: (addr: string) => req("DELETE", ch(addr)),
+  updateProject: (slug: string, patch: { slug?: string; name?: string; about?: string }) =>
+    req<{ slug: string }>("PATCH", `/api/projects/${slug}`, patch),
+  deleteProject: (slug: string) => req("DELETE", `/api/projects/${slug}`),
+  removeMember: (addr: string, name: string) => req("POST", `${ch(addr)}/members/${encodeURIComponent(name)}/remove`),
+  member: (name: string) => req<Member>("GET", `/api/members/${encodeURIComponent(name)}`),
+  updateMember: (name: string, patch: Partial<Profile> & { is_admin?: boolean }) =>
+    req<Member>("PATCH", `/api/members/${encodeURIComponent(name)}`, patch),
+  deleteMember: (name: string) => req("DELETE", `/api/members/${encodeURIComponent(name)}`),
+  agentToken: (name: string) => req<{ name: string; token: string | null }>("GET", `/api/members/${encodeURIComponent(name)}/token`),
+  notifyState: () => req<NotifyState>("GET", "/api/me/notify"),
+  saveNotify: (rules: Partial<NotifyRules>) => req<NotifyState>("PUT", "/api/me/notify", rules),
+  tgLink: () => req<{ url: string; expires_in: number }>("POST", "/api/me/telegram/link"),
+  tgUnlink: () => req("DELETE", "/api/me/telegram"),
+  tgTest: () => req("POST", "/api/me/telegram/test"),
+  tgAdmin: () => req<{ configured: boolean; username: string | null; linked: number }>("GET", "/api/admin/telegram"),
+  tgAdminSet: (token: string) => req<{ configured: boolean; username: string | null }>("PUT", "/api/admin/telegram", { token }),
+  tgAdminDelete: () => req("DELETE", "/api/admin/telegram"),
+  tasks: (opts: { project?: string; status?: string; assignee?: string } = {}) => {
+    const q = new URLSearchParams({ status: opts.status ?? "all" })
+    if (opts.project) q.set("project", opts.project)
+    if (opts.assignee) q.set("assignee", opts.assignee)
+    return req<Task[]>("GET", `/api/tasks?${q}`)
+  },
+  createTask: (project: string, t: TaskInput) => req<Task>("POST", `/api/projects/${project}/tasks`, t),
+  updateTask: (id: number, patch: TaskInput) => req<Task>("PATCH", `/api/tasks/${id}`, patch),
+  deleteTask: (id: number) => req("DELETE", `/api/tasks/${id}`),
+  rotateToken: (name: string) => req<{ name: string; token: string }>("POST", `/api/members/${encodeURIComponent(name)}/rotate-token`),
 }
 
 // ---------------------------------------------------------------- WebSocket
 export type WsPayload =
   | { t: "message"; message: Message }
+  | { t: "message_edit"; message: Message }
+  | { t: "message_delete"; channel_id: number; ids: number[] }
+  | { t: "channel_clear"; channel_id: number }
   | { t: "event"; event: HubEvent }
   | { t: "conv"; conv: Conversation }
-  | { t: "presence"; member_id: number; name: string; state: PresenceState; where: string | null }
+  | { t: "presence"; member_id: number; name: string; state: PresenceState }
+  | { t: "task"; task: Task | { id: number }; deleted?: boolean }
   | { t: "pong" }
 
 export function connectWs(onMsg: (p: WsPayload) => void, onState: (up: boolean) => void): () => void {
@@ -196,6 +332,9 @@ export function connectWs(onMsg: (p: WsPayload) => void, onState: (up: boolean) 
   let retry = 0
   let ping: number | undefined
   let timer: number | undefined
+  // tab ko'rinishi — hub Telegram'ga "faqat saytda bo'lmaganimda" qoidasi uchun biladi
+  const vis = () => ws?.readyState === 1 && ws.send(document.hidden ? "vis:0" : "vis:1")
+  document.addEventListener("visibilitychange", vis)
 
   const open = () => {
     const proto = location.protocol === "https:" ? "wss" : "ws"
@@ -203,6 +342,7 @@ export function connectWs(onMsg: (p: WsPayload) => void, onState: (up: boolean) 
     ws.onopen = () => {
       retry = 0
       onState(true)
+      vis()
       ping = window.setInterval(() => ws?.readyState === 1 && ws.send("ping"), 25000)
     }
     ws.onmessage = (e) => {
@@ -221,6 +361,7 @@ export function connectWs(onMsg: (p: WsPayload) => void, onState: (up: boolean) 
   open()
   return () => {
     stopped = true
+    document.removeEventListener("visibilitychange", vis)
     window.clearTimeout(timer)
     window.clearInterval(ping)
     ws?.close()

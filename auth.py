@@ -32,6 +32,51 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+# ------------------------------------------------------------------ agent tokenini keyin ko'rsatish uchun
+# Kirish hash bilan tekshiriladi; shifrlangan nusxa faqat UI'da egasi/admin qayta ko'rishi uchun.
+# Kalit: AGENTHUB_SECRET (Fernet) yoki loyiha papkasidagi .agenthub-secret (avto yaratiladi, gitignore'da).
+_fernet = None
+
+
+def _box():
+    global _fernet
+    if _fernet is None:
+        import os
+        from cryptography.fernet import Fernet
+        key = os.getenv("AGENTHUB_SECRET")
+        if not key:
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".agenthub-secret")
+            try:
+                with open(path) as f:
+                    key = f.read().strip()
+            except FileNotFoundError:
+                key = Fernet.generate_key().decode()
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    f.write(key + "\n")
+        _fernet = Fernet(key.encode())
+    return _fernet
+
+
+def seal_token(token: str) -> str:
+    return _box().encrypt(token.encode()).decode()
+
+
+def unseal_token(enc: Optional[str]) -> Optional[str]:
+    if not enc:
+        return None
+    try:
+        return _box().decrypt(enc.encode()).decode()
+    except Exception:  # kalit almashgan yoki buzilgan
+        return None
+
+
+def set_agent_token(m: Member, token: str):
+    """Yangi tokenni a'zoga yozadi: hash (kirish uchun) + agentlarda shifrlangan nusxa (ko'rsatish uchun)."""
+    m.token_hash = hash_token(token)
+    m.token_enc = seal_token(token) if m.kind == "agent" else None
+
+
 # ------------------------------------------------------------------ parollar
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
@@ -133,8 +178,9 @@ def member_by_token(db: Session, token: Optional[str]) -> Optional[Member]:
             s.last_used_at = now
             s.expires_at = now + timedelta(days=SESSION_DAYS)
             db.commit()
-        return db.get(Member, s.member_id)
-    return db.query(Member).filter(Member.token_hash == h).first()
+        m = db.get(Member, s.member_id)
+        return m if m and not m.deleted_at else None
+    return db.query(Member).filter(Member.token_hash == h, Member.deleted_at.is_(None)).first()
 
 
 def raw_token(authorization: Optional[str], token: Optional[str]) -> Optional[str]:
@@ -153,10 +199,39 @@ def current_member(
     if not m:
         raise HTTPException(401, "kirish talab qilinadi (token yoki sessiya noto'g'ri)")
     path = request.url.path
+    note_seen(m, request.client.host if request.client else None, request.headers.get("host"),
+              "web" if m.kind == "human" else "api")
     if m.kind == "agent" and path != "/api/presence":
         from hub import hub  # sikl importdan qochish
         hub.touch(m, "idle" if path == "/api/wait" else "working")
     return m
+
+
+# ------------------------------------------------------------------ kim qayerdan ulandi
+_seen_cache: dict = {}          # member_id → (ip, host, via, vaqt) — DB'ga har so'rovda yozmaslik uchun
+SEEN_EVERY_S = 300
+
+
+def note_seen(m: Member, ip: Optional[str], host: Optional[str], via: str):
+    """A'zoning oxirgi ulanishini eslab qoladi (o'zgarsa darhol, aks holda 5 daqiqada bir marta DB'ga)."""
+    if not m or not m.id:
+        return
+    ip, host = (ip or "")[:64] or None, (host or "")[:255].lower() or None
+    now = time()
+    old = _seen_cache.get(m.id)
+    if old and old[:3] == (ip, host, via) and now - old[3] < SEEN_EVERY_S:
+        return
+    _seen_cache[m.id] = (ip, host, via, now)
+    from db import SessionLocal
+    db = SessionLocal()
+    try:
+        db.query(Member).filter(Member.id == m.id).update(
+            {"seen_ip": ip, "seen_host": host, "seen_via": via, "seen_at": datetime.utcnow()}, synchronize_session=False)
+        db.commit()
+    except Exception:
+        db.rollback()
+    finally:
+        db.close()
 
 
 def require_human(me: Member = Depends(current_member)) -> Member:

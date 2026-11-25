@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 import config
 from hub import hub
 from models import (Channel, ChannelMember, Conversation, Event, Member, Message, Notification,
-                    Project)
+                    Project, Task)
 from security import limiter, scan_secret
 
 SLUG_RX = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -103,6 +103,7 @@ def message_json(m: Message, members: Dict[int, Member], chan: Optional[str] = N
         "reply_to": m.reply_to, "kind": m.kind, "body": m.body,
         "mentions": [members[i].name for i in (m.mentions or []) if i in members],
         "hop": m.hop, "conversation_id": m.conversation_id, "created_at": iso(m.created_at),
+        "edited_at": iso(m.edited_at),
     }
 
 
@@ -133,6 +134,12 @@ def close_conversation(db: Session, conv: Conversation, status: str, reason: str
     if conv.status != "open" and status != "failed":
         return
     conv.status, conv.end_reason, conv.ended_at = status, reason, datetime.utcnow()
+    conv.closed_by = actor.id if actor and actor.kind == "human" else None
+    if conv.closed_by:
+        # odam bekor qildi/to'xtatdi → agentlarga hali yetkazilmagan savollar endi kerak emas
+        (db.query(Notification).filter(Notification.conversation_id == conv.id, Notification.seen.is_(False),
+                                       Notification.reason != "conv")
+         .update({"seen": True}, synchronize_session=False))
     ch = db.get(Channel, conv.channel_id)
     dur = int((conv.ended_at - conv.started_at).total_seconds())
     emit_event(db, END_EVENT[status], ch.project_id, ch.id, conv.id, actor.id if actor else None,
@@ -165,12 +172,14 @@ def extract_mentions(db: Session, body: str) -> List[Member]:
     names = set(MENTION_RX.findall(CODE_RX.sub("", body or "")))
     if not names:
         return []
-    return db.query(Member).filter(Member.name.in_(names)).all()
+    return db.query(Member).filter(Member.name.in_(names), Member.deleted_at.is_(None)).all()
 
 
 def post_message(db: Session, me: Member, project: Project, ch: Channel, body: str,
                  reply_to: Optional[int] = None, extra_to: Optional[List[Member]] = None,
                  close: bool = False, kind: str = "text") -> Message:
+    if ch.archived_at:
+        raise HTTPException(423, f"#{addr(project, ch)} arxivlangan — faqat o'qish mumkin. Arxivdan chiqarish: kanal sozlamalari.")
     body = (body or "").strip()
     if not body:
         raise HTTPException(422, "xabar bo'sh")
@@ -217,6 +226,13 @@ def post_message(db: Session, me: Member, project: Project, ch: Channel, body: s
                 .order_by(Conversation.id.desc()).limit(5).all() or [None])
         conv = next((c for c in conv if c and me.id in (c.participants or [])
                      and set(targets) & set(c.participants or [])), None)
+    elif not parent and me.kind == "human" and targets:
+        # odam javob kutmasdan ketma-ket yana so'rasa — o'sha ochiq suhbatga qo'shiladi (ikkita suhbat ochilmaydi)
+        conv = next((c for c in (db.query(Conversation)
+                                 .filter(Conversation.channel_id == ch.id, Conversation.status == "open",
+                                         Conversation.started_by == me.id)
+                                 .order_by(Conversation.id.desc()).limit(5).all())
+                     if set(targets) <= set(c.participants or [])), None)
 
     if me.kind == "agent":
         prev_hop = None
@@ -233,8 +249,9 @@ def post_message(db: Session, me: Member, project: Project, ch: Channel, body: s
 
     conv_blocked = False
     if conv and conv.status != "open":
-        if me.kind == "human" or conv.status in ("done", "timeout"):
-            conv.status, conv.ended_at, conv.end_reason = "open", None, None   # qayta ochiladi
+        # odam yozsa — har doim qayta ochiladi; agent javobi faqat o'zi tugagan (odam to'xtatmagan) suhbatni ochadi
+        if me.kind == "human" or (conv.status in ("done", "timeout") and not conv.closed_by):
+            conv.status, conv.ended_at, conv.end_reason, conv.closed_by = "open", None, None, None
             if me.kind == "human":
                 hop = 0
         else:
@@ -304,7 +321,34 @@ def post_message(db: Session, me: Member, project: Project, ch: Channel, body: s
                                f"agentlar {config.MAX_HOP} qadamda kelisha olmadi", None)
         elif close:
             close_conversation(db, conv, "done", "javob qabul qilindi", me)
+        elif (me.kind == "agent" and conv.status == "open" and not conv_blocked
+              and members.get(conv.started_by) and members[conv.started_by].kind == "human"
+              and not any(members[t].kind == "agent" for t in targets if t in members)
+              and _agents_answered(db, conv, members)):
+            # odam so'ragan, (hamma so'ralgan) agent(lar) javob berdi, boshqa agentga murojaat qilinmadi → tugadi.
+            # Odam yana yozsa, suhbat avtomatik qayta ochiladi.
+            close_conversation(db, conv, "done", "agent javob berdi", None)
+    if me.kind == "agent" and not any(members[t].kind == "agent" for t in targets if t in members):
+        # agent bitta javob bilan shu kanaldagi o'ziga berilgan hamma savollarga javob beradi
+        # (mention bildirishnomalari ham yuqorida "ko'rildi" bo'ldi) — odam ochgan boshqa ochiq suhbatlar ham yopiladi
+        for other in (db.query(Conversation)
+                      .filter(Conversation.channel_id == ch.id, Conversation.status == "open",
+                              Conversation.id != (conv.id if conv else 0)).all()):
+            starter = members.get(other.started_by)
+            if (starter and starter.kind == "human" and me.id in (other.participants or [])
+                    and _agents_answered(db, other, members, also={me.id})):
+                close_conversation(db, other, "done", "agent javob berdi", None)
     return msg
+
+
+def _agents_answered(db: Session, conv: Conversation, members: Dict[int, Member], also=frozenset()) -> bool:
+    """Odamning oxirgi xabaridan keyin suhbatdagi har bir agent kamida bir marta yozganmi.
+    (Bir nechta agentga savol berilsa — hammasi javob bermaguncha suhbat ochiq qoladi.)"""
+    agents = {p for p in (conv.participants or []) if p in members and members[p].kind == "agent"}
+    rows = db.query(Message.id, Message.author_id).filter(Message.conversation_id == conv.id).order_by(Message.id).all()
+    last_human = max((i for i, a in rows if a in members and members[a].kind == "human"), default=0)
+    answered = {a for i, a in rows if i > last_human} | set(also)
+    return agents <= answered
 
 
 def check_conversation_timeouts(db: Session) -> int:
@@ -312,7 +356,13 @@ def check_conversation_timeouts(db: Session) -> int:
     border = datetime.utcnow() - timedelta(minutes=config.CONV_TIMEOUT_MIN)
     stale = db.query(Conversation).filter(Conversation.status == "open",
                                           Conversation.last_msg_at < border).all()
-    for c in stale:
+    for c in list(stale):
+        # agent hali ishlayapti (javob yozmoqda) — vaqt tugadi demaymiz
+        busy = [mid for mid in (c.participants or []) if mid != c.started_by
+                and hub.presence_of(mid)["state"] in ("working", "answering")]
+        if busy:
+            stale.remove(c)
+            continue
         last = (db.query(Message).filter(Message.conversation_id == c.id)
                 .order_by(Message.id.desc()).first())
         if last and c.msg_count >= 2 and last.author_id != c.started_by:
@@ -322,3 +372,40 @@ def check_conversation_timeouts(db: Session) -> int:
     if stale:
         db.commit()
     return len(stale)
+
+
+# ---------------------------------------------------------------- o'chirish (xabar / kanal / project)
+def can_moderate(me: Member, author_id: Optional[int] = None) -> bool:
+    """Xabarni o'chirish: muallif o'zi yoki istalgan odam (jamoa ichida ochiq — foydalanuvchi qarori).
+    Agent faqat o'z xabarini o'chiradi."""
+    return me.kind == "human" or author_id == me.id
+
+
+def purge_messages(db: Session, channel_ids: List[int], message_ids: Optional[List[int]] = None) -> int:
+    """Xabarlarni va ularga bog'liq bildirishnomalarni o'chiradi. message_ids=None → kanaldagi hammasi."""
+    if not channel_ids:
+        return 0
+    q = db.query(Message.id).filter(Message.channel_id.in_(channel_ids))
+    if message_ids is not None:
+        q = q.filter(Message.id.in_(message_ids))
+    ids = [r[0] for r in q.all()]
+    if not ids:
+        return 0
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        db.query(Notification).filter(Notification.message_id.in_(part)).delete(synchronize_session=False)
+        db.query(Message).filter(Message.id.in_(part)).delete(synchronize_session=False)
+    return len(ids)
+
+
+def purge_channels(db: Session, channel_ids: List[int]):
+    """Kanallarni butunlay o'chiradi (xabarlar, suhbatlar, a'zolik, hodisalar bilan)."""
+    if not channel_ids:
+        return
+    purge_messages(db, channel_ids)
+    (db.query(Task).filter(Task.channel_id.in_(channel_ids))       # tasklar project'da qoladi, kanal bog'i uziladi
+     .update({"channel_id": None}, synchronize_session=False))
+    for model, col in ((Notification, Notification.channel_id), (Conversation, Conversation.channel_id),
+                       (ChannelMember, ChannelMember.channel_id), (Event, Event.channel_id)):
+        db.query(model).filter(col.in_(channel_ids)).delete(synchronize_session=False)
+    db.query(Channel).filter(Channel.id.in_(channel_ids)).delete(synchronize_session=False)

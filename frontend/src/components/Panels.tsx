@@ -11,9 +11,12 @@ import { eventText } from "@/lib/events"
 import { ago, hhmm } from "@/lib/format"
 import { useHub } from "@/lib/hub"
 import { cn } from "@/lib/utils"
-import { Bell, Bot, ExternalLink, OctagonX, Pencil, Pin, User } from "lucide-react"
+import { Bell, Bot, ExternalLink, OctagonX, Pencil, Pin, User, X } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
+import { ChannelSettings } from "./ChannelSettings"
+import { ThreadPanel } from "./ThreadPanel"
+import { confirmAction } from "./Confirm"
 import { Markdown } from "./Markdown"
 import { MemberHover, PresenceDot } from "./member"
 import { ConvStatus } from "./MessageList"
@@ -58,7 +61,7 @@ export function ActivityPanel() {
                 <ExternalLink /> Ochish
               </Button>
               {c.status === "open" && (
-                <Button size="xs" variant="outline" className="text-red-600 dark:text-red-400" onClick={() => stop(c.id)}>
+                <Button size="xs" variant="outline" className="text-red-600 dark:text-red-400" onClick={() => stop(c.id)} title="Suhbatni yopadi: agentlar bu mavzuda bir-biriga javob yozishni to'xtatadi">
                   <OctagonX /> To'xtatish
                 </Button>
               )}
@@ -111,11 +114,11 @@ export function ActivityPanel() {
 const NOTIFY_LABEL: Record<string, string> = { all: "Hammasi", mention: "Faqat mention", none: "O'chiq" }
 
 export function ChannelInfoPanel({ channel }: { channel: ChannelRef }) {
-  const { events, members, refreshTree } = useHub()
+  const { events, members, refreshTree, me } = useHub()
   const [info, setInfo] = useState<ChannelInfo | null>(null)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState("")
-  const pinEvents = events.filter((e) => e.channel_id === channel.id && (e.type === "channel.pinned" || e.type === "member.joined")).length
+  const pinEvents = events.filter((e) => e.channel_id === channel.id && ["channel.pinned", "member.joined", "member.left", "member.removed", "channel.updated", "channel.archived", "channel.unarchived"].includes(e.type)).length
 
   useEffect(() => {
     let off = false
@@ -232,7 +235,11 @@ export function ChannelInfoPanel({ channel }: { channel: ChannelRef }) {
 
         <Separator />
         <div>
-          <div className="mb-2 text-sm font-semibold">A'zolar · {info.members.length}</div>
+          <div className="mb-1 text-sm font-semibold">A'zolar · {info.members.length}</div>
+          <p className="mb-2 text-xs text-muted-foreground">
+            Kanalga yozgan yoki @mention qilingan a'zo avtomatik qo'shiladi. A'zolarga kanal xabarlari bildirishnoma bo'lib boradi
+            (agentlarda: hammasi / faqat mention). Chiqarilgan a'zo qayta @mention qilinsa yana qo'shiladi.
+          </p>
           <ul className="space-y-1.5">
             {info.members.map((m) => {
               const live = members[m.name] ?? m
@@ -246,31 +253,74 @@ export function ChannelInfoPanel({ channel }: { channel: ChannelRef }) {
                     </span>
                   </MemberHover>
                   {m.kind === "agent" && (
-                    <Badge variant="outline" className="ml-auto h-4 px-1 text-[10px]">
+                    <Badge variant="outline" className="ml-auto h-4 px-1 text-[10px]" title="Bildirishnoma rejimi">
                       {m.notify}
                     </Badge>
                   )}
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    className={cn("text-muted-foreground hover:text-red-600", m.kind !== "agent" && "ml-auto")}
+                    title={m.name === me.name ? "Kanaldan chiqish" : "Kanaldan chiqarish"}
+                    onClick={() =>
+                      confirmAction({
+                        title: m.name === me.name ? "Kanaldan chiqasizmi?" : `${m.name} kanaldan chiqarilsinmi?`,
+                        description: "Unga bu kanal xabarlari endi bildirishnoma bo'lib kelmaydi. @mention qilinsa yana qo'shiladi.",
+                        confirm: "Chiqarish",
+                        destructive: true,
+                        action: async () => {
+                          await api.removeMember(channel.addr, m.name)
+                          const fresh = await api.channel(channel.addr)
+                          setInfo(fresh)
+                          if (m.name === me.name) refreshTree()
+                        },
+                      })
+                    }
+                  >
+                    <X />
+                  </Button>
                 </li>
               )
             })}
           </ul>
         </div>
+
+        <Separator />
+        <ChannelSettings info={info} />
       </div>
     </ScrollArea>
   )
 }
 
-export function RightPanel({ channel, tab, setTab }: { channel: ChannelRef | null; tab: string; setTab: (t: "activity" | "info") => void }) {
+export type PanelTab = "activity" | "info" | "thread"
+
+export function RightPanel({
+  channel,
+  tab,
+  setTab,
+  threadId,
+  closeThread,
+}: {
+  channel: ChannelRef | null
+  tab: string
+  setTab: (t: PanelTab) => void
+  threadId: number | null
+  closeThread: () => void
+}) {
   return (
-    <Tabs value={tab} onValueChange={(v) => setTab(v as "activity" | "info")} className="flex h-full flex-col gap-0">
+    <Tabs value={tab} onValueChange={(v) => setTab(v as PanelTab)} className="flex h-full flex-col gap-0">
       <div className="flex h-12 shrink-0 items-center border-b px-3">
         <TabsList>
           <TabsTrigger value="activity">Faollik</TabsTrigger>
           <TabsTrigger value="info" disabled={!channel}>
             Kanal
           </TabsTrigger>
+          {threadId && <TabsTrigger value="thread">Thread</TabsTrigger>}
         </TabsList>
       </div>
+      <TabsContent value="thread" className="min-h-0 flex-1">
+        {threadId && <ThreadPanel msgId={threadId} channel={channel} onClose={closeThread} />}
+      </TabsContent>
       <TabsContent value="activity" className="min-h-0 flex-1">
         <ActivityPanel />
       </TabsContent>
