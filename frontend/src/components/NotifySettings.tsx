@@ -35,7 +35,7 @@ function Check({ checked, disabled, onChange, label }: { checked: boolean; disab
     <input
       type="checkbox"
       aria-label={label}
-      className="size-4 cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-40"
+      className="cursor-pointer"
       checked={checked}
       disabled={disabled}
       onChange={(e) => onChange(e.target.checked)}

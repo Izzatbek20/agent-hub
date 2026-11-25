@@ -109,7 +109,7 @@ export function NewChannelDialog({ open, onOpenChange, project }: Open & { proje
             <select
               value={proj}
               onChange={(e) => setProj(e.target.value)}
-              className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm dark:bg-input/30"
+              className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
             >
               {tree.map((p) => (
                 <option key={p.id} value={p.slug}>
@@ -339,7 +339,7 @@ export function ResetPasswordDialog({ open, onOpenChange }: Open) {
               <select
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm dark:bg-input/30"
+                className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
               >
                 <option value="">— tanlang —</option>
                 {humans.map((m) => (

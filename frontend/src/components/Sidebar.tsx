@@ -13,7 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { api, auth, type ChannelRef, type Member } from "@/lib/api"
 import { useHub } from "@/lib/hub"
 import { cn } from "@/lib/utils"
-import { Archive, ArchiveRestore, AtSign, CheckCheck, Copy, Eraser, FolderPen, Pencil, Trash2, Bell, ChartColumn, ChevronRight, IdCard, KeyRound, ShieldCheck, User, Hash, ListTodo, LogOut, Moon, Plus, Search, Sun, UserPlus, Wifi, WifiOff } from "lucide-react"
+import { Archive, ArchiveRestore, AtSign, CheckCheck, Copy, Eraser, FolderPen, Pencil, Trash2, Bell, ChartColumn, ChevronRight, IdCard, KeyRound, ShieldCheck, User, Hash, LayoutList, ListTodo, LogOut, Moon, Plus, Search, Sun, UserPlus, Wifi, WifiOff } from "lucide-react"
 import { useMemo, useState } from "react"
 import { MemberHover, PresenceDot, openProfile } from "./member"
 import { clearChannel, deleteChannel, deleteProject, editChannel, editProject, toggleArchive } from "./ChannelSettings"
@@ -97,6 +97,27 @@ export function Sidebar({
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="px-2 pb-3">
+          {(() => {
+            const mine = openTasks.filter((t) => t.assignee?.name === me.name).length
+            return (
+              <button
+                onClick={() => open("~tasks")}
+                className={cn(
+                  "mb-2 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium hover:bg-sidebar-accent",
+                  current === "~tasks" && "bg-sidebar-accent text-sidebar-accent-foreground",
+                )}
+                title={`Ochiq tasklar: ${openTasks.length}` + (mine ? `, sizga: ${mine}` : "")}
+              >
+                <LayoutList className="size-4 shrink-0 text-muted-foreground" />
+                Barcha tasklar
+                {mine > 0 ? (
+                  <Badge className="ml-auto h-4 px-1.5 text-[10px]">{mine}</Badge>
+                ) : openTasks.length > 0 ? (
+                  <span className="ml-auto text-[10px] text-muted-foreground">{openTasks.length}</span>
+                ) : null}
+              </button>
+            )
+          })()}
           <div className="flex items-center px-2 pt-1 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             Projectlar
             <Button variant="ghost" size="icon-xs" className="ml-auto" onClick={onNewProject} aria-label="Yangi project">

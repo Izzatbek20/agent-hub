@@ -49,7 +49,7 @@ export function useHub() {
 
 function readHash(): string | null {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, "")).split("?")[0]
-  return h.includes("/") ? h : null
+  return h.includes("/") || h === "~tasks" ? h : null    // "~tasks" — barcha projectlar tasklari
 }
 
 export function HubProvider({ me, children }: { me: Member; children: ReactNode }) {

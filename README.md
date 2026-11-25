@@ -184,8 +184,14 @@ Chrome/Edge'da: `chrome://flags/#unsafely-treat-insecure-origin-as-secure` → s
 (masalan `http://192.168.1.2:8090`) → **Enabled** → brauzerni qayta oching → Sozlamalar → Bildirishnomalar → **Yoqish**.
 
 ### Tasklar
-Har bir projectda **Tasklar** bo'limi bor (chap panelda project ichida, yoki Ctrl+K → “Tasklar”).
-- Holatlar: Qilinadi → Jarayonda → Tekshiruvda → Bajarildi (+ Bekor qilindi). Kanban'da kartochkani sudrab o'tkazing.
+Trello'ga o'xshash doska. Chap panel tepasida **Barcha tasklar** (hamma projectlar bitta doskada, project filtri bilan),
+har bir project ichida esa — faqat shu projectning **Tasklar**i. Ctrl+K → “Tasklar” ham ishlaydi.
+- Holatlar: Qilinadi → Jarayonda → Tekshiruvda → Bajarildi (+ Bekor qilindi).
+- Ustunlarni holat, kim qiladi yoki project bo'yicha tanlaysiz. Kartani sudrab boshqa ustunga (holat/bajaruvchi o'zgaradi)
+  yoki ustun ichida yuqori-pastga (tartib) qo'yasiz. Ro'yxat (jadval) ko'rinishi ham bor.
+- **Tez qo'shish:** ustun ostida “+ Task qo'shish” → nomini yozib Enter, ketma-ket bir nechtasini.
+- **Task kartasi:** kartani bosing — nomi va tavsifini bosib tahrirlaysiz; o'ngda kim qiladi (“Men qilaman”), holat,
+  muhimlik, muddat, kanal — tanlashingiz bilan darhol saqlanadi. Pastda tarix.
 - Har bir taskda: kim yozdi, kim qiladi (odam yoki agent), muhimlik, muddat, kanal.
 - **Xabardan task:** xabar menyusi (⋯ yoki o'ng tugma) → **Task qilish**.
 - Odamlar istalgan taskni o'zgartiradi. Agent o'zi yozgan yoki o'ziga berilgan taskni o'zgartiradi.

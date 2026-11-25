@@ -15,8 +15,8 @@ export const openChannel = (chan: string, msgId?: number) => {
 }
 
 /** Project tasklari sahifasi (va bitta taskni ochish): #/project/~tasks?t=<id> */
-export const openTasks = (project: string, taskId?: number) => {
-  location.hash = `#/${project}/~tasks` + (taskId ? `?t=${taskId}` : "")
+export const openTasks = (project: string | null, taskId?: number) => {
+  location.hash = (project ? `#/${project}/~tasks` : "#/~tasks") + (taskId ? `?t=${taskId}` : "")
 }
 
 /** Markdown belgilarini olib, qisqa oddiy matn qiladi (ko'rinish uchun). */

@@ -62,6 +62,10 @@ export function CommandPalette({
             )}
           </CommandGroup>
           <CommandGroup heading="Tasklar">
+            <CommandItem value="barcha tasklar hammasi" onSelect={() => run(() => setCurrent("~tasks"))}>
+              <ListTodo />
+              <span className="font-medium">Barcha tasklar</span>
+            </CommandItem>
             {tree
               .filter((p) => p.slug !== "dm")
               .map((p) => (

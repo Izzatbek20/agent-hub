@@ -63,7 +63,8 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
 
   const channel = useMemo(() => tree.flatMap((p) => p.channels).find((c) => c.addr === current) ?? null, [tree, current])
   // #/project/~tasks — project tasklari sahifasi
-  const tasksProject = current?.endsWith("/~tasks") ? current.slice(0, -"/~tasks".length) : null
+  // #/~tasks — barcha projectlar; #/project/~tasks — bitta project
+  const tasksPage = current === "~tasks" ? { project: null } : current?.endsWith("/~tasks") ? { project: current.slice(0, -"/~tasks".length) } : null
 
   // birinchi kanalni tanlash
   useEffect(() => {
@@ -78,8 +79,8 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
   useEffect(() => {
     const n = tree.flatMap((p) => p.channels).reduce((s, c) => s + c.mentions, 0)
     document.title =
-      (n ? `(${n}) ` : "") + (tasksProject ? `Tasklar · ${tasksProject} · AgentHub` : current ? `#${current} · AgentHub` : "AgentHub")
-  }, [tree, current, tasksProject])
+      (n ? `(${n}) ` : "") + (tasksPage ? `Tasklar · ${tasksPage.project ?? "hammasi"} · AgentHub` : current ? `#${current} · AgentHub` : "AgentHub")
+  }, [tree, current, tasksPage?.project])
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -133,8 +134,8 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
       </Sheet>
 
       <main className="flex min-w-0 flex-1">
-        {tasksProject ? (
-          <TasksView project={tasksProject} onOpenSidebar={() => setSidebarOpen(true)} />
+        {tasksPage ? (
+          <TasksView project={tasksPage.project} onOpenSidebar={() => setSidebarOpen(true)} />
         ) : channel ? (
           <ChannelView channel={channel} onOpenSidebar={() => setSidebarOpen(true)} onTogglePanel={togglePanel} panel={panel} />
         ) : (

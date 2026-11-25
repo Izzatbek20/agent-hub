@@ -1,7 +1,7 @@
 """SQLAlchemy 1.4 modellari (MySQL asosiy, SQLite dev uchun)."""
 from datetime import datetime
 
-from sqlalchemy import (JSON, BigInteger, Boolean, Column, DateTime, Enum, ForeignKey, Index,
+from sqlalchemy import (JSON, BigInteger, Boolean, Column, DateTime, Enum, Float, ForeignKey, Index,
                         Integer, String, Text, UniqueConstraint)
 from sqlalchemy.dialects import mysql
 
@@ -188,6 +188,7 @@ class Task(Base):
     updated_by = Column(Integer, ForeignKey("members.id"))
     source_msg_id = Column(BigInteger)                                              # qaysi xabardan yaratilgan
     due_at = Column(DateTime)                                                       # muddat (ixtiyoriy)
+    position = Column(Float(precision=53))           # DOUBLE (MySQL FLOAT 7 xonali — yetmaydi); ustun ichidagi tartib (kichigi yuqorida); bo'sh → yaratilgan vaqt
     created_at = Column(DateTime, default=now, nullable=False)
     updated_at = Column(DateTime, default=now, nullable=False)
     done_at = Column(DateTime)

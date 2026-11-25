@@ -168,7 +168,7 @@ const MessageRow = memo(function MessageRow({
             type="checkbox"
             checked={selected}
             readOnly
-            className="mt-1.5 ml-2 size-4 accent-destructive"
+            className="mt-1.5 ml-2 [--check:var(--destructive)]"
             aria-label="Tanlash"
           />
         ) : compact ? (

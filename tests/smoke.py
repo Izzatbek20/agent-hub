@@ -698,6 +698,14 @@ def tasks_test(ali, front, api, t_front):
     r = vali.patch(f"/api/tasks/{t1['id']}", json={"assignee": "insellapi-ai"})
     check(r.json()["assignee"]["name"] == "insellapi-ai" and "sizga berildi" in api.get("/api/inbox").text, "qayta biriktirildi")
 
+    n_ev = len([e for e in ali.get("/api/events").json() if e["type"].startswith("task.")])
+    r = ali.patch(f"/api/tasks/{t2}", json={"position": 5.5})
+    check(r.status_code == 200 and r.json()["position"] == 5.5, "tartib (position) o'zgardi", r.text)
+    check(len([e for e in ali.get("/api/events").json() if e["type"].startswith("task.")]) == n_ev,
+          "faqat tartib o'zgarsa hodisa yozilmaydi")
+    r = ali.patch(f"/api/tasks/{t2}", json={"position": 1.25, "status": "doing"}).json()
+    check(r["position"] == 1.25 and r["status"] == "doing", "sudrab boshqa ustunga: holat + tartib birga")
+    check(isinstance(ali.get("/api/tasks").json()[0]["position"], float), "barcha projectlar ro'yxati (position bilan)")
     mine = ali.get("/api/tasks", params={"assignee": "me"}).json()
     check([t["id"] for t in mine] == [t2], "filtr: menga (ochiq)", mine)
     check(len(ali.get("/api/tasks", params={"project": "insell", "status": "all"}).json()) == 3, "filtr: project, hammasi")

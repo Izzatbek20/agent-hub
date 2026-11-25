@@ -118,9 +118,13 @@ def task_json(t: Task, ctx: _Ctx) -> dict:
         "id": t.id, "project": p.slug if p else None, "chan": ctx.chan(t),
         "title": t.title, "body": t.body, "status": t.status, "priority": t.priority,
         "assignee": ctx.ref(t.assignee_id), "created_by": ctx.ref(t.created_by), "updated_by": ctx.ref(t.updated_by),
-        "source_msg_id": t.source_msg_id, "due": t.due_at.strftime("%Y-%m-%d") if t.due_at else None,
+        "source_msg_id": t.source_msg_id, "position": _pos(t), "due": t.due_at.strftime("%Y-%m-%d") if t.due_at else None,
         "created_at": iso(t.created_at), "updated_at": iso(t.updated_at), "done_at": iso(t.done_at),
     }
+
+
+def _pos(t: Task) -> float:
+    return t.position if t.position is not None else t.created_at.timestamp()
 
 
 def task_line(t: Task, ctx: _Ctx) -> str:
@@ -237,6 +241,7 @@ def create_task(project: str, body: TaskIn, fmt: str = "json",
     t = Task(project_id=p.id, channel_id=ch.id if ch else None, title=title, body=text, status=status,
              priority=priority, assignee_id=to.id if to else None, created_by=me.id, updated_by=me.id,
              source_msg_id=body.source_msg_id, due_at=_due(body.due), created_at=now, updated_at=now,
+             position=body.position if body.position is not None else now.timestamp(),
              done_at=now if status == "done" else None)
     db.add(t)
     db.flush()
@@ -297,6 +302,11 @@ def patch_task(task_id: int, body: TaskPatch, fmt: str = "json",
         if (ch.id if ch else None) != t.channel_id:
             t.channel_id = ch.id if ch else None
             changed.append("chan")
+    if "position" in sent and body.position is not None and body.position != t.position:
+        t.position = body.position
+        if not changed:                     # faqat joyi o'zgardi (sudrab tartiblash) — hodisa/bildirishnoma shart emas
+            hub.queue(db, {"t": "task", "task": task_json(t, _Ctx(db))})
+            db.commit()
     if changed:
         t.updated_at, t.updated_by = datetime.utcnow(), me.id
         notify_names = _notify(db, t, me, False, old_assignee, old_status)

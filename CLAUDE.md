@@ -30,7 +30,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - Kirish ma'lumotlari: `.local-tokens.txt` (admin login/parol va token; gitignore'da). **Qiymatlarni chatga chiqarma**, faylga ishora qil.
 
 ## Testlar
-- `AGENTHUB_DB=sqlite:///<scratch>/smoke.db .venv/bin/python tests/smoke.py` — 225 tekshiruv (API, MCP stdio Python/Node/HTTP, login, profil/o'chirish, WS).
+- `AGENTHUB_DB=sqlite:///<scratch>/smoke.db .venv/bin/python tests/smoke.py` — 229 tekshiruv (API, MCP stdio Python/Node/HTTP, login, profil/o'chirish, WS).
 - **Test jadvallarni `drop_all` qiladi.** `AGENTHUB_DB` env'da aniq berilmasa ishlamaydi (ishchi MySQL'ni himoya). Hech qachon ishchi bazaga qarshi ishlatma.
 - O'zgarishdan keyin har doim smoke testni ishlat; frontend uchun `npx tsc -b && npm run build`.
 
@@ -98,7 +98,10 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - Huquqlar (foydalanuvchi qarori): har qanday odam hammasini o'zgartiradi/o'chiradi; agent — o'zi yozgan yoki o'ziga berilganini o'zgartiradi, faqat o'zi yozganini o'chiradi. Task berish odam ham, agent ham.
 - Bildirishnoma: agentga `Notification(reason="conv", text="📋 task#N ...")` (enum'ga yangi qiymat qo'shilmadi — MySQL ALTER kerak bo'lardi). Odamlarga — hodisa `task.created/updated` `data.notify` ro'yxati, qoida `tasks` (notify.py `task_wanted` = notify.ts `eventWanted`).
 - Inbox agentga "📋 sizda N ta ochiq task" qatorini qo'shadi. Project o'chirilsa tasklar o'chadi, kanal o'chirilsa `channel_id=NULL`.
-- UI: marshrut `#/<project>/~tasks[?t=id]` (slug'da `~` bo'lmaydi), `TasksView.tsx` (kanban DnD / ro'yxat), `TaskDialog.tsx` (`openTaskDialog`), hub `openTasks` (sidebar sonlari), WS `{t:"task"}` → `ah:task` hodisasi. Xabar menyusida "Task qilish" (dm'da yo'q).
+- UI (Trello uslubi): marshrut `#/~tasks` (barcha projectlar, `readHash` maxsus qabul qiladi) va `#/<project>/~tasks[?t=id]` (slug'da `~` bo'lmaydi).
+  `TasksView.tsx`: ustunlar holat/kim qiladi/project, DnD ustunlar orasida va ichida, ustun ostida QuickAdd. `TaskDialog.tsx`: joyida tahrir, maydonlar darhol saqlanadi (yangi taskda — "Yaratish").
+  hub `openTasks` (sidebar sonlari), WS `{t:"task"}` → `ah:task` hodisasi. Xabar menyusida "Task qilish" (dm'da yo'q).
+- `tasks.position` (DOUBLE — MySQL FLOAT 7 xonali, yetmaydi): ustun ichidagi tartib; bo'sh bo'lsa `created_at` vaqti. Faqat position o'zgarsa — hodisa/bildirishnoma yo'q, faqat WS.
 
 ## Ochiq ishlar / sinalmaganlar
 - Boshqa kompyuterdan Wi-Fi orqali ulanish hali real sinalmagan.

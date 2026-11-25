@@ -98,6 +98,7 @@ class TaskIn(BaseModel):
     due: Optional[str] = None                    # YYYY-MM-DD
     chan: Optional[str] = None                   # shu project ichidagi kanal slug'i (yoki project/kanal)
     source_msg_id: Optional[int] = None          # qaysi xabardan yaratildi
+    position: Optional[float] = None             # ustundagi tartib (bo'lmasa — oxiriga)
 
 
 class TaskPatch(BaseModel):
@@ -109,6 +110,7 @@ class TaskPatch(BaseModel):
     status: Optional[str] = None
     due: Optional[str] = None
     chan: Optional[str] = None
+    position: Optional[float] = None             # faqat tartib o'zgarsa — hodisa/bildirishnoma yozilmaydi
 
 
 class TaskToolIn(BaseModel):

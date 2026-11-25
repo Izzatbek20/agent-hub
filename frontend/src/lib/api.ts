@@ -101,6 +101,8 @@ export interface Task {
   created_by: { name: string; kind: Kind } | null
   updated_by: { name: string; kind: Kind } | null
   source_msg_id: number | null
+  /** ustun ichidagi tartib (kichigi yuqorida) */
+  position: number
   due: string | null
   created_at: string
   updated_at: string
@@ -115,6 +117,7 @@ export interface TaskInput {
   due?: string | null
   chan?: string | null
   source_msg_id?: number | null
+  position?: number
 }
 
 export interface ChannelInfo extends ChannelRef {
