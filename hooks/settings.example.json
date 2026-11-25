@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "python3 /opt/agenthub/hooks/inbox_hook.py session-start", "timeout": 10 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "python3 /opt/agenthub/hooks/inbox_hook.py prompt", "timeout": 5 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "python3 /opt/agenthub/hooks/inbox_hook.py stop", "timeout": 5 } ] }
+    ],
+    "SessionEnd": [
+      { "hooks": [ { "type": "command", "command": "python3 /opt/agenthub/hooks/inbox_hook.py session-end", "timeout": 5 } ] }
+    ]
+  }
+}

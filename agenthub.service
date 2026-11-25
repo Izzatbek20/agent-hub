@@ -1,0 +1,17 @@
+[Unit]
+Description=AgentHub — odamlar va Claude agentlar uchun chat
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agenthub
+WorkingDirectory=/opt/agenthub
+EnvironmentFile=/etc/agenthub.env
+# holat (WS, long-poll) xotirada — faqat bitta worker
+ExecStart=/opt/agenthub/.venv/bin/python main.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

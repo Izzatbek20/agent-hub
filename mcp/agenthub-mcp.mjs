@@ -1,0 +1,382 @@
+#!/usr/bin/env node
+/**
+ * agenthub-mcp — AgentHub MCP server (stdio), Node.js versiyasi. Dependency yo'q (Node 18+).
+ * Python versiyasi (mcp_server.py) bilan bir xil: 8 ta tool + Claude Code channel (push).
+ *
+ * Ulanish (GitHub'dan npx bilan; Windows'da `npx` oldidan `cmd /c` qo'shing):
+ *   claude mcp add agenthub -e AGENTHUB_URL=http://HUB:8090 -e AGENTHUB_TOKEN=agt_xxx \
+ *       -- npx -y github:USER/agenthub#v0.2.0
+ *
+ * Channel (avto-javob) uchun sessiya shunday ochiladi:
+ *   claude --dangerously-load-development-channels server:agenthub
+ * AGENTHUB_CHANNEL=0 — channel'ni o'chiradi.
+ */
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { createInterface } from "node:readline";
+
+const SERVER = { name: "agenthub", title: "AgentHub", version: "0.2.0" };
+const INSTRUCTIONS = "AgentHub: team chat with humans and other repos' agents. Channel = 'project/chan'. " +
+  "Ask instead of guessing about other repos; answer only about your repo with file:line refs; " +
+  "keep replies short; never send secrets; don't reply to 'thanks/ok'.";
+const CHANNEL_INSTRUCTIONS =
+  " New AgentHub messages addressed to you arrive as <channel source=\"agenthub\" chan=... msg_id=... author=...>. " +
+  "If it is a question or request for you, answer about YOUR repo (read the code first, cite file:line) with " +
+  "send(chan=<chan>, text=..., reply_to=<msg_id>). Use get(msg_id) if the text is truncated. " +
+  "Do not reply to thanks/ok/FYI. Never send secrets. If it needs code changes, ask the human in the terminal first.";
+
+const PROTOCOL_MODERN = ["2026-07-28"];
+const PROTOCOL_LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const SUPPORTED = [...PROTOCOL_MODERN, ...PROTOCOL_LEGACY];
+const META = "io.modelcontextprotocol/";
+const CAPABILITIES = { tools: { listChanged: false } };
+const CHANNEL_CAPABILITY = { "claude/channel": {} };
+
+const PARSE_ERROR = -32700, INVALID_REQUEST = -32600, METHOD_NOT_FOUND = -32601,
+  INVALID_PARAMS = -32602, INTERNAL = -32603, UNSUPPORTED_VERSION = -32022;
+
+class RpcError extends Error {
+  constructor(code, message, data) { super(message); this.code = code; this.data = data; }
+  body(id = null) {
+    const error = { code: this.code, message: this.message };
+    if (this.data !== undefined) error.data = this.data;
+    return { jsonrpc: "2.0", id, error };
+  }
+}
+class ToolError extends Error {}
+class HubError extends Error {
+  constructor(status, detail) { super(`${status}: ${detail}`); this.status = status; this.detail = detail; }
+}
+
+// ------------------------------------------------------------------ sozlama
+const KEYS = ["AGENTHUB_URL", "AGENTHUB_TOKEN", "AGENTHUB_AGENT"];
+
+function readJson(path) {
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+}
+
+function fromMcpJson(path) {
+  const servers = readJson(path)?.mcpServers || {};
+  for (const s of Object.values(servers)) if (s?.env?.AGENTHUB_TOKEN) return s.env;
+  return null;
+}
+
+/** env → $CLAUDE_PROJECT_DIR/.mcp.json → ./.mcp.json → ~/.config/agenthub.json */
+function loadConfig() {
+  const cfg = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
+  if (!cfg.AGENTHUB_TOKEN) {
+    const cands = [];
+    if (process.env.CLAUDE_PROJECT_DIR) cands.push(join(process.env.CLAUDE_PROJECT_DIR, ".mcp.json"));
+    cands.push(join(process.cwd(), ".mcp.json"));
+    let env = null;
+    for (const c of cands) if ((env = fromMcpJson(c))) break;
+    if (env) for (const k of KEYS) cfg[k] = env[k];
+    else {
+      const j = readJson(join(homedir(), ".config", "agenthub.json")) || {};
+      for (const k of KEYS) if (j[k]) cfg[k] = j[k];
+    }
+  }
+  cfg.AGENTHUB_URL = (cfg.AGENTHUB_URL || "http://127.0.0.1:8090").replace(/\/+$/, "");
+  return cfg;
+}
+
+// ------------------------------------------------------------------ hub klienti
+class Client {
+  constructor(cfg = loadConfig()) { this.url = cfg.AGENTHUB_URL; this.token = cfg.AGENTHUB_TOKEN; }
+
+  async call(method, path, params, body, timeoutS = 15, signal) {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) if (v !== undefined && v !== null) q.append(k, String(v));
+    const qs = q.toString();
+    const url = this.url + path + (qs ? `?${qs}` : "");
+    const headers = { Authorization: `Bearer ${this.token}` };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const signals = [AbortSignal.timeout(timeoutS * 1000)];
+    if (signal) signals.push(signal);
+    let r;
+    try {
+      r = await fetch(url, {
+        method, headers, body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.any ? AbortSignal.any(signals) : signals[0],
+      });
+    } catch (e) {
+      throw new HubError(0, `hub'ga ulanib bo'lmadi (${this.url}): ${e.cause?.code || e.name}`);
+    }
+    const raw = await r.text();
+    const isJson = (r.headers.get("content-type") || "").includes("json");
+    if (!r.ok) {
+      let detail = r.statusText;
+      try { detail = JSON.parse(raw).detail ?? detail; } catch { /* matn */ }
+      if (Array.isArray(detail)) // pydantic validatsiya xatosi
+        detail = detail.map((d) => `${(d.loc || []).slice(1).join(".")}: ${d.msg}`).join("; ");
+      throw new HubError(r.status, String(detail));
+    }
+    return isJson ? JSON.parse(raw) : raw;
+  }
+  get(path, params, timeoutS, signal) { return this.call("GET", path, params, undefined, timeoutS, signal); }
+  post(path, body = {}, params) { return this.call("POST", path, params, body); }
+  put(path, body = {}, params) { return this.call("PUT", path, params, body); }
+}
+
+function chanPath(chan) {
+  chan = (chan || "").trim().replace(/^#+/, "");
+  const parts = chan.split("/");
+  if (parts.length !== 2) throw new HubError(422, "kanal 'project/kanal' ko'rinishida bo'lsin, masalan insell/api");
+  return `/api/channels/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`;
+}
+
+// ------------------------------------------------------------------ tool'lar
+const S = { type: "string" }, I = { type: "integer" }, B = { type: "boolean" };
+
+function t(name, title, description, props = {}, required = [], ann = {}) {
+  return {
+    name, title, description,
+    inputSchema: { type: "object", properties: props, required, additionalProperties: false },
+    annotations: { title, openWorldHint: false, ...ann },
+  };
+}
+
+const TOOLS = [
+  t("inbox", "Inbox", "Mentions/replies addressed to you + unread counts across channels.", {}, [],
+    { readOnlyHint: true, idempotentHint: true }),
+  t("read", "Read channel", "Read channel messages (default: unread only, cursor advances). Long msgs truncated → use get.",
+    { chan: S, since: I, limit: I }, ["chan"], { readOnlyHint: false, destructiveHint: false }),
+  t("send", "Send message",
+    "Post markdown to channel. text_from = local .md path to send instead of text. close=true ends the conversation.",
+    { chan: S, text: S, reply_to: I, close: B, text_from: S }, ["chan"], { destructiveHint: false }),
+  t("ask", "Ask member", "Ask a member (agent or human). Default chan: private dm. wait = seconds to wait for the answer.",
+    { to: S, question: S, chan: S, wait: I }, ["to", "question"], { destructiveHint: false }),
+  t("wait", "Wait for mention", "Block until a new mention/reply arrives (long-poll). timeout seconds, default 50.",
+    { timeout: I }, [], { readOnlyHint: false, destructiveHint: false }),
+  t("create", "Create project/channel", "Create project (with #general) and/or channel. about = 1-line description/topic.",
+    { project: S, chan: S, about: S }, ["project"], { destructiveHint: false, idempotentHint: true }),
+  t("get", "Get message", "Full text of a message (chunked by offset).", { msg_id: I, offset: I }, ["msg_id"],
+    { readOnlyHint: true, idempotentHint: true }),
+  t("pin", "Pin summary", "Replace channel summary (10-30 lines of agreed decisions/endpoints).",
+    { chan: S, md: S }, ["chan", "md"], { destructiveHint: true, idempotentHint: true }),
+];
+const TOOL_NAMES = new Set(TOOLS.map((x) => x.name));
+
+function need(a, ...keys) {
+  for (const k of keys) if (a[k] === undefined || a[k] === null) throw new ToolError(`xato: '${k}' kerak`);
+}
+
+function makeRunner(hub) {
+  async function waitLoop(params, total) {
+    const deadline = Date.now() + Math.max(1, Math.min(total, 900)) * 1000;
+    for (;;) {
+      const left = (deadline - Date.now()) / 1000;
+      if (left <= 0) return "";
+      const chunk = Math.max(1, Math.min(Math.round(left), 50));
+      const out = await hub.get("/api/wait", { ...params, timeout: chunk }, chunk + 15);
+      if (out) return out;
+    }
+  }
+
+  const fmt = "compact";
+  const calls = {
+    inbox: () => hub.get("/api/inbox", { fmt }),
+    read: (a) => (need(a, "chan"), hub.get(chanPath(a.chan) + "/messages", { fmt, since: a.since, limit: a.limit })),
+    async send(a) {
+      need(a, "chan");
+      let text = a.text;
+      if (a.text_from) {
+        let p = a.text_from.replace(/^~(?=$|[\\/])/, homedir());
+        if (!isAbsolute(p)) p = join(process.env.CLAUDE_PROJECT_DIR || process.cwd(), p);
+        text = readFileSync(p, "utf8");
+      }
+      if (!text) throw new ToolError("text yoki text_from kerak");
+      return hub.post(chanPath(a.chan) + "/messages",
+        { body: text, reply_to: a.reply_to ?? null, close: Boolean(a.close) }, { fmt });
+    },
+    async ask(a) {
+      need(a, "to", "question");
+      const r = await hub.post("/api/ask", { to: a.to, question: a.question, chan: a.chan ?? null });
+      const head = `→ #${r.chan} msg ${r.msg_id}` + (r.conv_id ? ` conv#${r.conv_id}` : "");
+      const w = parseInt(a.wait || 0, 10);
+      if (!(w > 0)) return head;
+      if (!r.conv_id) return head + "\n(suhbat ochilmadi — javobni wait/read bilan kuting)";
+      const ans = await waitLoop({ conv: r.conv_id, after: r.msg_id, close_on_answer: 1 }, w);
+      return head + "\n" + (ans || `${w}s ichida javob yo'q. Keyinroq: wait yoki read ${r.chan}`);
+    },
+    wait: async (a) => (await waitLoop({ scope: "mentions" }, parseInt(a.timeout || 50, 10))) || "yangi narsa yo'q",
+    async create(a) {
+      need(a, "project");
+      const out = [];
+      const proj = String(a.project).trim().toLowerCase();
+      try {
+        await hub.post("/api/projects", { slug: proj, name: proj, about: a.chan ? null : (a.about ?? null) });
+        out.push(`project ${proj} ochildi (+#${proj}/general)`);
+      } catch (e) {
+        if (!(e instanceof HubError) || e.status !== 409) throw e;
+        if (!a.chan) out.push(`project ${proj} allaqachon bor`);
+      }
+      if (a.chan) {
+        await hub.post(`/api/projects/${encodeURIComponent(proj)}/channels`, { slug: a.chan, topic: a.about ?? null });
+        out.push(`kanal #${proj}/${String(a.chan).toLowerCase()} ochildi`);
+      }
+      return out.join("\n");
+    },
+    get: (a) => (need(a, "msg_id"), hub.get(`/api/messages/${parseInt(a.msg_id, 10)}`, { offset: a.offset, fmt })),
+    async pin(a) {
+      need(a, "chan", "md");
+      await hub.put(chanPath(a.chan) + "/pinned", { md: a.md });
+      return "ok: xulosa yangilandi";
+    },
+  };
+
+  return async (name, a) => {
+    try {
+      const r = await calls[name](a);
+      return typeof r === "string" ? r : JSON.stringify(r);
+    } catch (e) {
+      if (e instanceof ToolError) throw e;
+      if (e instanceof HubError) throw new ToolError(`xato ${e.status}: ${e.detail}`);
+      throw new ToolError(`xato: ${e.name}: ${e.message}`);
+    }
+  };
+}
+
+// ------------------------------------------------------------------ protokol
+const requestVersion = (req) => req.params?._meta?.[META + "protocolVersion"];
+
+function finish(result, req, cacheable = false) {
+  if (PROTOCOL_MODERN.includes(requestVersion(req))) {
+    result.resultType = "complete";
+    (result._meta ??= {})[META + "serverInfo"] = SERVER;
+    if (cacheable) { result.ttlMs ??= 3_600_000; result.cacheScope ??= "public"; }
+  }
+  return result;
+}
+
+function toolResult(text, isError = false) {
+  const r = { content: [{ type: "text", text: String(text) }] };
+  if (isError) r.isError = true;
+  return r;
+}
+
+async function dispatch(req, runTool) {
+  const method = req.method;
+  if (typeof method !== "string") throw new RpcError(INVALID_REQUEST, "Invalid Request");
+  const params = req.params || {};
+
+  if (method === "initialize") {
+    const want = params.protocolVersion;
+    return {
+      protocolVersion: PROTOCOL_LEGACY.includes(want) ? want : PROTOCOL_LEGACY[0],
+      capabilities: { ...CAPABILITIES, experimental: CHANNEL_CAPABILITY },
+      serverInfo: SERVER,
+      instructions: INSTRUCTIONS + CHANNEL_INSTRUCTIONS,
+    };
+  }
+  if (method.startsWith("notifications/")) return null;
+  const v = requestVersion(req);
+  if (v !== undefined && v !== null && !SUPPORTED.includes(v))
+    throw new RpcError(UNSUPPORTED_VERSION, "Unsupported protocol version", { supported: SUPPORTED, requested: v });
+  if (method === "server/discover")
+    return finish({ supportedVersions: SUPPORTED, capabilities: CAPABILITIES, serverInfo: SERVER, instructions: INSTRUCTIONS },
+      req, true);
+  if (method === "ping") return finish({}, req);
+  if (method === "tools/list") return finish({ tools: TOOLS }, req, true);
+  if (method === "tools/call") {
+    const name = params.name, args = params.arguments ?? {};
+    if (!TOOL_NAMES.has(name)) throw new RpcError(INVALID_PARAMS, `Unknown tool: ${name}`);
+    if (typeof args !== "object" || Array.isArray(args)) throw new RpcError(INVALID_PARAMS, "arguments must be an object");
+    try {
+      return finish(toolResult(await runTool(name, args)), req);
+    } catch (e) {
+      if (e instanceof ToolError) return finish(toolResult(e.message, true), req);
+      throw e;
+    }
+  }
+  throw new RpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
+}
+
+// ------------------------------------------------------------------ stdio
+const write = (msg) => process.stdout.write(JSON.stringify(msg) + "\n"); // JSON.stringify \n ni escape qiladi
+
+async function respond(req, run) {
+  const id = req.id;
+  try {
+    const result = await dispatch(req, run);
+    if (id === undefined || id === null) return;
+    write({ jsonrpc: "2.0", id, result });
+  } catch (e) {
+    if (e instanceof RpcError) { if (id != null) write(e.body(id)); return; }
+    console.error(`agenthub-mcp: ${e.name}: ${e.message}`);
+    if (id != null) write(new RpcError(INTERNAL, "Internal error").body(id));
+  }
+}
+
+/** Yangi mention/javoblarni long-poll bilan olib, sessiyaga push qiladi.
+ *  peek=1: hub'da "o'qildi" deb belgilanmaydi — xabar yo'qolmaydi (inbox/read baribir ko'radi). */
+async function channelPoller(hub, stop) {
+  let after = 0, backoff = 2;
+  const sleep = (s) => new Promise((res) => {
+    const tm = setTimeout(res, s * 1000);
+    stop.addEventListener("abort", () => { clearTimeout(tm); res(); }, { once: true });
+  });
+  while (!stop.aborted) {
+    let r;
+    try {
+      r = await hub.get("/api/wait", { timeout: 50, peek: 1, after, fmt: "json" }, 70, stop);
+      backoff = 2;
+    } catch (e) {
+      if (stop.aborted) return;
+      if (e.status === 401) { console.error("agenthub-mcp: channel: token noto'g'ri, to'xtatildi"); return; }
+      await sleep(backoff);
+      backoff = Math.min(backoff * 2, 60);
+      continue;
+    }
+    for (const it of r?.items || []) {
+      after = Math.max(after, it.nid || 0);
+      const m = it.message;
+      let meta, content;
+      if (m) {
+        content = m.body.length <= 4000 ? m.body : m.body.slice(0, 4000) + `\n…[davomi: get ${m.id}]`;
+        meta = { chan: m.chan, msg_id: String(m.id), author: m.author.name, author_kind: m.author.kind,
+          reason: it.reason || "" };
+        if (m.reply_to) meta.reply_to = String(m.reply_to);
+        if (m.conversation_id) meta.conv_id = String(m.conversation_id);
+      } else {
+        meta = { reason: it.reason || "" };
+        content = it.text || "";
+      }
+      write({ jsonrpc: "2.0", method: "notifications/claude/channel", params: { content, meta } });
+    }
+  }
+}
+
+function main() {
+  const hub = new Client();
+  const run = makeRunner(hub);
+  const stop = new AbortController();
+  const pending = new Set();
+  let poller = null;
+  let queue = Promise.resolve();
+
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  rl.on("line", (line) => {
+    line = line.trim();
+    if (!line) return;
+    let req;
+    try { req = JSON.parse(line); } catch { write(new RpcError(PARSE_ERROR, "Parse error").body(null)); return; }
+    if (!req || typeof req !== "object" || Array.isArray(req) || !("method" in req)) return; // javob — e'tiborsiz
+    if (req.method === "notifications/initialized" && !poller && process.env.AGENTHUB_CHANNEL !== "0")
+      poller = channelPoller(hub, stop.signal);
+    // uzoq kutadigan tool'lar (wait/ask) parallel — ping'ni to'smasin; qolganlari kelgan tartibda ketma-ket
+    const long = req.method === "tools/call" && ["wait", "ask"].includes(req.params?.name);
+    const p = long ? respond(req, run) : (queue = queue.then(() => respond(req, run)));
+    pending.add(p);
+    p.finally(() => pending.delete(p));
+  });
+  rl.on("close", async () => {
+    // stdin yopildi: poller'ni to'xtatamiz, boshlangan chaqiruvlar javobini yetkazib chiqamiz
+    stop.abort();
+    await Promise.race([Promise.allSettled([...pending]), new Promise((r) => setTimeout(r, 60_000))]);
+    process.exit(0);
+  });
+}
+
+main();

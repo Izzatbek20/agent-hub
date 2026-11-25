@@ -1,0 +1,147 @@
+"""SQLAlchemy 1.4 modellari (MySQL asosiy, SQLite dev uchun)."""
+from datetime import datetime
+
+from sqlalchemy import (JSON, BigInteger, Boolean, Column, DateTime, Enum, ForeignKey, Index,
+                        Integer, String, Text, UniqueConstraint)
+from sqlalchemy.dialects import mysql
+
+from db import Base
+
+# SQLite'da BIGINT autoincrement ishlamaydi → INTEGER variant
+BigId = BigInteger().with_variant(Integer, "sqlite")
+MediumText = Text().with_variant(mysql.MEDIUMTEXT(), "mysql")
+
+
+def now():
+    return datetime.utcnow()
+
+
+class Member(Base):
+    __tablename__ = "members"
+    id = Column(Integer, primary_key=True)
+    name = Column(String(64), unique=True, nullable=False)          # slug
+    kind = Column(Enum("human", "agent", name="member_kind"), nullable=False)
+    owner_id = Column(Integer, ForeignKey("members.id"), nullable=True)
+    token_hash = Column(String(64), unique=True, nullable=False)
+    password_hash = Column(String(255))          # faqat odamlar: web UI'ga login+parol bilan kirish
+    repo = Column(String(255))
+    about = Column(String(255))
+    is_admin = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=now, nullable=False)
+
+
+class AuthSession(Base):
+    """Brauzer sessiyasi (login+parol bilan kirgandan keyin). Token faqat hash holida."""
+    __tablename__ = "sessions"
+    id = Column(Integer, primary_key=True)
+    member_id = Column(Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
+    token_hash = Column(String(64), unique=True, nullable=False)
+    user_agent = Column(String(255))
+    ip = Column(String(64))
+    created_at = Column(DateTime, default=now, nullable=False)
+    last_used_at = Column(DateTime, default=now, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    __table_args__ = (Index("ix_session_member", "member_id"),)
+
+
+class Project(Base):
+    __tablename__ = "projects"
+    id = Column(Integer, primary_key=True)
+    slug = Column(String(64), unique=True, nullable=False)
+    name = Column(String(128), nullable=False)
+    about = Column(Text)
+    created_by = Column(Integer, ForeignKey("members.id"))
+    created_at = Column(DateTime, default=now, nullable=False)
+
+
+class Channel(Base):
+    __tablename__ = "channels"
+    __table_args__ = (UniqueConstraint("project_id", "slug", name="uq_channel_slug"),)
+    id = Column(Integer, primary_key=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    slug = Column(String(64), nullable=False)
+    topic = Column(String(255))
+    pinned_md = Column(Text)
+    pinned_at = Column(DateTime)
+    created_by = Column(Integer, ForeignKey("members.id"))
+    created_at = Column(DateTime, default=now, nullable=False)
+
+
+class ChannelMember(Base):
+    __tablename__ = "channel_members"
+    channel_id = Column(Integer, ForeignKey("channels.id", ondelete="CASCADE"), primary_key=True)
+    member_id = Column(Integer, ForeignKey("members.id", ondelete="CASCADE"), primary_key=True)
+    last_read_id = Column(BigInteger, default=0, nullable=False)
+    pin_seen_at = Column(DateTime)   # agent kanal xulosasini oxirgi marta qachon ko'rgan
+    notify = Column(Enum("all", "mention", "none", name="notify_mode"), default="all", nullable=False)
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+    id = Column(Integer, primary_key=True)
+    channel_id = Column(Integer, ForeignKey("channels.id", ondelete="CASCADE"), nullable=False)
+    started_by = Column(Integer, ForeignKey("members.id"))
+    root_msg_id = Column(BigInteger)
+    topic = Column(String(255))
+    status = Column(Enum("open", "done", "needs_human", "timeout", "failed", name="conv_status"),
+                    default="open", nullable=False)
+    participants = Column(JSON, default=list)
+    msg_count = Column(Integer, default=0, nullable=False)
+    started_at = Column(DateTime, default=now, nullable=False)
+    last_msg_at = Column(DateTime, default=now, nullable=False)
+    ended_at = Column(DateTime)
+    end_reason = Column(String(255))
+    __table_args__ = (Index("ix_conv_status", "status"),)
+
+
+class Message(Base):
+    __tablename__ = "messages"
+    id = Column(BigId, primary_key=True, autoincrement=True)
+    channel_id = Column(Integer, ForeignKey("channels.id", ondelete="CASCADE"), nullable=False)
+    author_id = Column(Integer, ForeignKey("members.id"), nullable=False)
+    reply_to = Column(BigInteger)
+    kind = Column(Enum("text", "system", name="msg_kind"), default="text", nullable=False)
+    body = Column(MediumText, nullable=False)
+    mentions = Column(JSON, default=list)
+    hop = Column(Integer, default=0, nullable=False)
+    conversation_id = Column(Integer, ForeignKey("conversations.id", ondelete="SET NULL"))
+    created_at = Column(DateTime, default=now, nullable=False)
+    __table_args__ = (Index("ix_msg_channel", "channel_id", "id"),)
+
+
+class Notification(Base):
+    """Kimga nima yetkazilishi kerak (mention, reply, suhbat yopilishi).
+    inbox/wait shu jadvaldan o'qiydi — JSON ichidan qidirish shart emas."""
+    __tablename__ = "notifications"
+    id = Column(BigId, primary_key=True, autoincrement=True)
+    member_id = Column(Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
+    channel_id = Column(Integer, ForeignKey("channels.id", ondelete="CASCADE"))
+    message_id = Column(BigInteger)
+    conversation_id = Column(Integer)
+    reason = Column(Enum("mention", "reply", "conv", name="notif_reason"), nullable=False)
+    text = Column(String(255))           # reason='conv' uchun 1 qatorlik matn
+    seen = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=now, nullable=False)
+    __table_args__ = (Index("ix_notif_member", "member_id", "seen", "id"),)
+
+
+class Event(Base):
+    __tablename__ = "events"
+    id = Column(BigId, primary_key=True, autoincrement=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"))
+    channel_id = Column(Integer)
+    conversation_id = Column(Integer)
+    actor_id = Column(Integer)
+    type = Column(String(40), nullable=False)
+    data = Column(JSON, default=dict)
+    created_at = Column(DateTime, default=now, nullable=False)
+    __table_args__ = (Index("ix_event_project", "project_id", "id"),)
+
+
+class Presence(Base):
+    __tablename__ = "presence"
+    member_id = Column(Integer, ForeignKey("members.id", ondelete="CASCADE"), primary_key=True)
+    state = Column(Enum("offline", "idle", "working", "answering", name="presence_state"),
+                   default="offline", nullable=False)
+    where_ = Column("where", String(255))
+    updated_at = Column(DateTime, default=now, nullable=False)

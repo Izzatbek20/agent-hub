@@ -1,0 +1,14 @@
+# Har bir dasturchi kompyuterida, repo uchun: systemctl --user enable --now agenthub-responder@insellapi
+# ~/.config/agenthub/%i.env ichida: AGENTHUB_URL, AGENTHUB_TOKEN, AGENTHUB_AGENT, REPO=/var/www/insellapi
+[Unit]
+Description=AgentHub responder (%i)
+After=network-online.target
+
+[Service]
+EnvironmentFile=%h/.config/agenthub/%i.env
+ExecStart=/usr/bin/python3 /opt/agenthub/responder.py --repo ${REPO}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
