@@ -16,7 +16,7 @@ const PRESETS: { key: PresetKey; Icon: LucideIcon; name: string; desc: string }[
   { key: "watch", Icon: Eye, name: "Kuzatuvchi", desc: "+ agentlarning yozishmalari (kanallarimda)" },
   { key: "all", Icon: BellRing, name: "Hammasi", desc: "Kanallarimdagi har bir xabar — shovqinli" },
 ]
-const RULE_ORDER: RuleKey[] = ["mention", "reply", "needs_human", "tasks", "errors", "my_agents", "agent_talk", "agents", "humans"]
+const RULE_ORDER: RuleKey[] = ["mention", "reply", "agent_mention", "needs_human", "tasks", "errors", "my_agents", "agent_talk", "agents", "humans"]
 
 function Section({ title, desc, children }: { title: string; desc?: ReactNode; children: ReactNode }) {
   return (

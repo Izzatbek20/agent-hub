@@ -4,8 +4,8 @@ import type { HubEvent, Member, Message, NotifyRules, ProjectNode, RuleKey } fro
 /** Sahifa yuklanguncha ishlatiladigan default ("Muvozanat") — serverdan kelgani bilan almashtiriladi. */
 let rules: NotifyRules = {
   preset: "balanced",
-  web: { mention: true, reply: true, needs_human: true, tasks: true, errors: true, my_agents: true, agent_talk: false, agents: false, humans: false },
-  tg: { mention: true, reply: true, needs_human: true, tasks: true, errors: false, my_agents: false, agent_talk: false, agents: false, humans: false },
+  web: { mention: true, reply: true, agent_mention: true, needs_human: true, tasks: true, errors: true, my_agents: true, agent_talk: false, agents: false, humans: false },
+  tg: { mention: true, reply: true, agent_mention: true, needs_human: true, tasks: true, errors: false, my_agents: false, agent_talk: false, agents: false, humans: false },
   tg_only_away: true,
 }
 export const getRules = () => rules
@@ -13,7 +13,7 @@ export const setRules = (r: NotifyRules) => {
   rules = r
 }
 
-const ORDER: RuleKey[] = ["mention", "reply", "my_agents", "agent_talk", "agents", "humans"]
+const ORDER: RuleKey[] = ["mention", "reply", "agent_mention", "my_agents", "agent_talk", "agents", "humans"]
 
 /** Xabar men uchun qaysi sababga ko'ra (sayt qoidalari bo'yicha) bildirishnoma — yoki null. */
 export function messageReason(
@@ -30,6 +30,8 @@ export function messageReason(
   const hit = new Set<RuleKey>()
   if (m.mentions.includes(me.name)) hit.add("mention")
   if (parent && parent.author.id === me.id) hit.add("reply")
+  // mening agentimni belgilashdi (notify.py bilan bir xil: agentning o'zi yozgani hisob emas)
+  if (m.mentions.some((n) => n !== me.name && n !== m.author.name && members[n]?.owner === me.name)) hit.add("agent_mention")
   if (m.author.kind === "agent" && members[m.author.name]?.owner === me.name) hit.add("my_agents")
   if (joined) {
     if (m.author.kind === "agent") {
@@ -57,6 +59,7 @@ export function eventWanted(e: HubEvent, me: Member, tree: ProjectNode[], member
 export const PHRASE: Record<RuleKey, string> = {
   mention: "sizni belgiladi",
   reply: "sizga javob berdi",
+  agent_mention: "agentingizni belgiladi",
   my_agents: "(agentingiz) yozdi",
   agent_talk: "agentlar suhbati",
   agents: "yozdi",

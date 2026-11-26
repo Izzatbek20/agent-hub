@@ -161,7 +161,7 @@ def channel_info(project: str, chan: str, me: Member = Depends(current_member), 
         "pinned_md": c.pinned_md, "project_name": p.name, "project_about": p.about,
         "notify": mine.notify if mine else None, "last_read_id": mine.last_read_id if mine else 0,
         "members": [{"id": r.member_id, "name": members[r.member_id].name, "kind": members[r.member_id].kind,
-                     "about": members[r.member_id].about, "notify": r.notify,
+                     "display_name": members[r.member_id].display_name, "about": members[r.member_id].about, "notify": r.notify,
                      **hub.presence_of(r.member_id)} for r in rows if r.member_id in members],
     }
 

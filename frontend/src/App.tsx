@@ -18,6 +18,7 @@ import {
   SettingsDialog,
 } from "./components/Dialogs"
 import { Login } from "./components/Login"
+import { NotificationBell } from "./components/NotificationCenter"
 import { PanelToggle, RightPanel, type PanelTab } from "./components/Panels"
 import { MemberProfileDialog } from "./components/MemberProfile"
 import { MessageViewer } from "./components/MessageBody"
@@ -53,7 +54,12 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
       setPanel("thread")
     }
     window.addEventListener("ah:thread", on)
-    return () => window.removeEventListener("ah:thread", on)
+    const settings = () => setDlg("settings")
+    window.addEventListener("ah:notify-settings", settings)
+    return () => {
+      window.removeEventListener("ah:thread", on)
+      window.removeEventListener("ah:notify-settings", settings)
+    }
   }, [])
   const closeThread = () => {
     setThreadId(null)
@@ -157,7 +163,8 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
               <Button variant="ghost" size="icon-sm" className="md:hidden" onClick={() => setSidebarOpen(true)}>
                 <Menu />
               </Button>
-              <div className="ml-auto">
+              <div className="ml-auto flex items-center gap-2">
+                <NotificationBell />
                 {!panel && <PanelToggle open={false} onToggle={togglePanelAll} />}
               </div>
             </header>

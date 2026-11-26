@@ -10,7 +10,7 @@ from auth import (set_agent_token, unseal_token, check_password_strength, curren
                   new_token, require_human)
 from db import get_db
 from hub import hub
-from models import AuthSession, ChannelMember, Conversation, Event, Member, Notification, Presence, Project
+from models import Alert, AuthSession, ChannelMember, Conversation, Event, Member, Notification, Presence, Project
 from schemas import AgentIn, CloseIn, HumanIn, MemberPatch
 from services import (chan_addr_of, check_slug, close_conversation, conv_json, emit_event, event_json, iso,
                       members_map)
@@ -70,13 +70,13 @@ def close(conv_id: int, body: CloseIn, me: Member = Depends(current_member), db:
 
 
 # ------------------------------------------------------------------ members
-PROFILE_FIELDS = ("about", "stack", "skills", "notes")
+PROFILE_FIELDS = ("display_name", "about", "stack", "skills", "notes")
 
 
 def member_json(m: Member, members=None) -> dict:
     owner = (members or {}).get(m.owner_id) if m.owner_id else None
-    return {"id": m.id, "name": m.name, "kind": m.kind, "owner": owner.name if owner else None,
-            "about": m.about, "stack": m.stack, "skills": m.skills, "notes": m.notes,
+    return {"id": m.id, "name": m.name, "display_name": m.display_name, "kind": m.kind,
+            "owner": owner.name if owner else None, "about": m.about, "stack": m.stack, "skills": m.skills, "notes": m.notes,
             "is_admin": m.is_admin, "has_password": bool(m.password_hash), "created_at": iso(m.created_at),
             **hub.presence_of(m.id)}
 
@@ -96,7 +96,7 @@ def _get_member(db: Session, name: str) -> Member:
 def profile_text(m: Member, members: dict) -> str:
     """Agentlar uchun (who tool): kim, nimani biladi, qanday murojaat qilish."""
     owner = members.get(m.owner_id) if m.owner_id else None
-    head = f"@{m.name} ({m.kind}" + (f", egasi @{owner.name}" if owner else "") + (", admin" if m.is_admin else "") + ")"
+    head = f"@{m.name}" + (f" — {m.display_name}" if m.display_name else "") + f" ({m.kind}" + (f", egasi @{owner.name}" if owner else "") + (", admin" if m.is_admin else "") + ")"
     p = hub.presence_of(m.id)
     lines = [head + f" — {p['state']}"]
     for label, val in (("haqida", m.about), ("stack", m.stack)):
@@ -113,7 +113,7 @@ def profile_text(m: Member, members: dict) -> str:
 
 def directory_line(m: Member, members: dict) -> str:
     owner = members.get(m.owner_id) if m.owner_id else None
-    bits = [f"@{m.name} [{m.kind}" + (f", egasi @{owner.name}" if owner else "") + f", {hub.presence_of(m.id)['state']}]"]
+    bits = [f"@{m.name}" + (f" ({m.display_name})" if m.display_name else "") + f" [{m.kind}" + (f", egasi @{owner.name}" if owner else "") + f", {hub.presence_of(m.id)['state']}]"]
     if m.about:
         bits.append(m.about)
     if m.stack:
@@ -210,7 +210,7 @@ def _soft_delete(db: Session, m: Member):
     m.token_hash = hash_token("deleted:" + new_token(m.kind))    # eski token endi ishlamaydi
     m.token_enc = None
     m.password_hash = None
-    for model in (AuthSession, ChannelMember, Notification, Presence):
+    for model in (Alert, AuthSession, ChannelMember, Notification, Presence):
         db.query(model).filter(model.member_id == m.id).delete(synchronize_session=False)
     hub.presence.pop(m.id, None)
 

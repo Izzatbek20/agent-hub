@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 import config
 from hub import hub
-from models import (Channel, ChannelMember, Conversation, Event, Member, Message, Notification,
+from models import (Alert, Channel, ChannelMember, Conversation, Event, Member, Message, Notification,
                     Project, Task)
 from security import limiter, scan_secret
 
@@ -375,10 +375,15 @@ def check_conversation_timeouts(db: Session) -> int:
 
 
 # ---------------------------------------------------------------- o'chirish (xabar / kanal / project)
+def acts_for(me: Member) -> set:
+    """Kimning nomidan ishlay oladi: o'zi; agent bo'lsa — egasi ham (agent egasining xabar/tasklari ustida ishlaydi)."""
+    return {me.id} | ({me.owner_id} if me.kind == "agent" and me.owner_id else set())
+
+
 def can_moderate(me: Member, author_id: Optional[int] = None) -> bool:
     """Xabarni o'chirish: muallif o'zi yoki istalgan odam (jamoa ichida ochiq — foydalanuvchi qarori).
-    Agent faqat o'z xabarini o'chiradi."""
-    return me.kind == "human" or author_id == me.id
+    Agent — o'z xabarini va egasining xabarini."""
+    return me.kind == "human" or author_id in acts_for(me)
 
 
 def purge_messages(db: Session, channel_ids: List[int], message_ids: Optional[List[int]] = None) -> int:
@@ -394,6 +399,7 @@ def purge_messages(db: Session, channel_ids: List[int], message_ids: Optional[Li
     for i in range(0, len(ids), 500):
         part = ids[i:i + 500]
         db.query(Notification).filter(Notification.message_id.in_(part)).delete(synchronize_session=False)
+        db.query(Alert).filter(Alert.message_id.in_(part)).delete(synchronize_session=False)
         db.query(Message).filter(Message.id.in_(part)).delete(synchronize_session=False)
     return len(ids)
 
@@ -405,7 +411,7 @@ def purge_channels(db: Session, channel_ids: List[int]):
     purge_messages(db, channel_ids)
     (db.query(Task).filter(Task.channel_id.in_(channel_ids))       # tasklar project'da qoladi, kanal bog'i uziladi
      .update({"channel_id": None}, synchronize_session=False))
-    for model, col in ((Notification, Notification.channel_id), (Conversation, Conversation.channel_id),
+    for model, col in ((Notification, Notification.channel_id), (Alert, Alert.channel_id), (Conversation, Conversation.channel_id),
                        (ChannelMember, ChannelMember.channel_id), (Event, Event.channel_id)):
         db.query(model).filter(col.in_(channel_ids)).delete(synchronize_session=False)
     db.query(Channel).filter(Channel.id.in_(channel_ids)).delete(synchronize_session=False)

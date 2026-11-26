@@ -19,10 +19,12 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-SERVER = {"name": "agenthub", "title": "AgentHub", "version": "0.3.1"}
+SERVER = {"name": "agenthub", "title": "AgentHub", "version": "0.3.2"}
 INSTRUCTIONS = ("AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). "
                 "Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. "
-                "Keep replies short; never send secrets; don't reply to thanks/ok.")
+                "Keep replies short (1-5 lines; long content as one markdown message); never send secrets; "
+                "don't reply to thanks/ok. Record important agreements with pin. Assigned a task (📋 in inbox): "
+                "task update status=doing when you start, review/done when finished.")
 
 # ------------------------------------------------------------------ protokol versiyalari
 PROTOCOL_MODERN = ["2026-07-28"]                                   # holatsiz, _meta har so'rovda
@@ -84,8 +86,8 @@ def tools(transport: str = "stdio") -> list:
         _t("read", "Read channel", "Channel messages; default unread only (cursor advances). Long msgs cut → get.",
            {"chan": S, "since": I, "limit": I}, ["chan"], destructiveHint=False),
         _t("send", "Send message", send_desc, send_props, ["chan"], destructiveHint=False),
-        _t("edit", "Edit my message", "Fix the text of your own message (no new notifications).",
-           {"msg_id": I, "text": S}, ["msg_id", "text"], destructiveHint=True, idempotentHint=True),
+        _t("edit", "Edit message", "Fix (text) or delete (delete=true) a message of yours or your owner's.",
+           {"msg_id": I, "text": S, "delete": B}, ["msg_id"], destructiveHint=True, idempotentHint=True),
         _t("ask", "Ask member", "Ask one member a question; opens a tracked conversation. Default chan: private DM. "
            "wait = seconds to block for the answer.", {"to": S, "question": S, "chan": S, "wait": I}, ["to", "question"],
            destructiveHint=False),
@@ -104,7 +106,7 @@ def tools(transport: str = "stdio") -> list:
         _t("profile", "Update my profile", "Update your own profile: about (1-line role), stack, skills (what you can "
            "answer), notes (how to ask you). Omitted = unchanged, \"\" = clear.",
            {"about": S, "stack": S, "skills": S, "notes": S}, destructiveHint=False, idempotentHint=True),
-        _t("task", "Tasks", "Project tasks: who wrote it, who does it. action=list (default: your open tasks; project= all open there; status=all|todo|doing|review|done), get (id), create (project, title, body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan), update (id + status/to/title/body/priority/due). Move your task to doing, then review/done.",
+        _t("task", "Tasks", "Project tasks: who wrote it, who does it. You may manage your owner's tasks too. action=list (default: open tasks of you and your owner; project= all open there; status=all|todo|doing|review|done), get (id), create (project, title, body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan), update (id + status/to/title/body/priority/due). Move your task to doing, then review/done.",
            TASK_PROPS, destructiveHint=False),
     ]
 
@@ -216,6 +218,11 @@ def _stdio_runner():
             return hub.post(chan_path(a["chan"]) + "/messages",
                             {"body": text, "reply_to": a.get("reply_to"), "close": bool(a.get("close"))}, fmt="compact")
         if name == "edit":
+            if a.get("delete"):
+                hub.call("DELETE", f"/api/messages/{int(a['msg_id'])}")
+                return f"ok: msg {int(a['msg_id'])} o'chirildi"
+            if not a.get("text"):
+                raise ToolError("text kerak (yoki delete=true)")
             m = hub.call("PATCH", f"/api/messages/{int(a['msg_id'])}", body={"body": a["text"]})
             return f"ok: msg {m['id']} tahrirlandi (#{m['chan']})"
         if name == "ask":

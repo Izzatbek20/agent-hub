@@ -16,7 +16,7 @@ import { prefs } from "@/lib/prefs"
 import { cn } from "@/lib/utils"
 import { Archive, ArchiveRestore, AtSign, CheckCheck, Copy, Eraser, FolderPen, Pencil, Trash2, Bell, ChartColumn, ChevronRight, IdCard, KeyRound, ShieldCheck, User, Hash, LayoutList, ListTodo, LogOut, Pin, PinOff, Moon, Plus, Search, Sun, UserPlus, Wifi, WifiOff } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
-import { MemberHover, PresenceDot, openProfile } from "./member"
+import { displayName, MemberHover, PresenceDot, openProfile } from "./member"
 import { clearChannel, deleteChannel, deleteProject, editChannel, editProject, toggleArchive } from "./ChannelSettings"
 import { insertToComposer, RightMenu, type MenuAct } from "./RightMenu"
 import { toast } from "sonner"
@@ -371,7 +371,7 @@ export function Sidebar({
                 <MemberHover name={m.name}>
                   <div className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-sidebar-accent" onClick={() => openProfile(m.name)}>
                     <PresenceDot state={m.state} />
-                    <span className={cn("truncate", m.state === "offline" && "text-muted-foreground")}>{m.name}</span>
+                    <span className={cn("truncate", m.state === "offline" && "text-muted-foreground")}>{displayName(m)}</span>
                   </div>
                 </MemberHover>
                 </RightMenu>
@@ -393,7 +393,7 @@ export function Sidebar({
               <MemberHover name={m.name}>
                 <div className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-sidebar-accent" onClick={() => openProfile(m.name)}>
                   <User className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{m.name}</span>
+                  <span className="truncate">{displayName(m)}</span>
                   {m.name === me.name && <span className="text-xs text-muted-foreground">(siz)</span>}
                 </div>
               </MemberHover>

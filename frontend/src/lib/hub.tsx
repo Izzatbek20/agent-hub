@@ -13,6 +13,7 @@ import {
   type Task,
   type WsPayload,
 } from "./api"
+import { alertsOnWs, loadAlerts } from "./alerts"
 import { eventText } from "./events"
 import { eventWanted, messageReason, PHRASE, setRules } from "./notify"
 
@@ -137,6 +138,11 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
   // ---------------------------------------------------------------- real-time
   const onWs = useCallback(
     (p: WsPayload) => {
+      alertsOnWs(p, (cid) => {
+        if (cid == null || document.hidden) return false
+        const cur = state.current.tree.flatMap((pr) => pr.channels).find((c) => c.addr === state.current.current)
+        return cur?.id === cid
+      })
       if (p.t === "message") {
         const m = p.message
         mergeMessages(m.channel_id, [m])
@@ -221,6 +227,7 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
   const resync = useCallback(async () => {
     await Promise.all([refreshTree(), refreshMembers()])
     api.notifyState().then((s) => setRules(s.rules)).catch(() => {})
+    loadAlerts().catch(() => {})
     const open = await api.conversations("open")
     const recent = await api.conversations("all")
     setConvs(Object.fromEntries([...recent, ...open].map((c) => [c.id, c])))

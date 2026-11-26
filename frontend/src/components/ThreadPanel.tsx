@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 import { X } from "lucide-react"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Composer } from "./Composer"
-import { MemberAvatar, MemberHover } from "./member"
+import { MemberAvatar, MemberHover, MemberName } from "./member"
 import { MessageBody } from "./MessageBody"
 import { ConvStatus } from "./MessageList"
 
@@ -19,7 +19,7 @@ function ThreadMessage({ m, root, mine }: { m: Message; root: boolean; mine: boo
         <div className="flex items-baseline gap-2">
           <MemberHover name={m.author.name}>
             <span className={cn("text-sm font-semibold", m.author.kind === "agent" && "text-agent", mine && "text-own")}>
-              {m.author.name}
+              <MemberName name={m.author.name} />
             </span>
           </MemberHover>
           <span className="text-xs text-muted-foreground">{hhmm(m.created_at)}</span>

@@ -10,11 +10,12 @@ import { STATUS_UZ } from "@/lib/events"
 import { ago } from "@/lib/format"
 import { useHub } from "@/lib/hub"
 import { cn } from "@/lib/utils"
+import { NotificationBell } from "./NotificationCenter"
 import { PanelToggle } from "./Panels"
 import { AlignLeft, CalendarClock, FolderKanban, Hash, Kanban, LayoutList, List, ListTodo, Menu, PenLine, Plus, Search, X } from "lucide-react"
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
-import { MemberAvatar } from "./member"
+import { displayName, MemberAvatar, MemberName } from "./member"
 import { lastProject, openTaskDialog, PRIORITY_COLOR, PRIORITY_UZ, saveLastProject, SELECT_CLS, STATUS_CLS, STATUSES } from "./TaskDialog"
 
 type Filter = "all" | "mine" | "created" | "none"
@@ -88,12 +89,12 @@ function TaskCard({ t, showProject, projectName, dragging, onDragStart, onDragEn
       </div>
       <div className="flex items-center gap-2 border-t pt-2 text-xs">
         <span className="min-w-0 truncate text-muted-foreground" title="Kim yozdi">
-          ✍ {t.created_by?.name ?? "?"}
+          ✍ {t.created_by ? <MemberName name={t.created_by.name} /> : "?"}
         </span>
         <span className="ml-auto inline-flex min-w-0 items-center gap-1" title="Kim qiladi">
           {t.assignee ? (
             <>
-              <span className="truncate font-medium">{t.assignee.name}</span>
+              <span className="truncate font-medium"><MemberName name={t.assignee.name} /></span>
               <MemberAvatar name={t.assignee.name} kind={t.assignee.kind} size="sm" />
             </>
           ) : (
@@ -269,7 +270,7 @@ export function TasksView({
           label: (
             <span className="inline-flex items-center gap-1.5">
               <MemberAvatar name={n} kind={members[n]?.kind ?? "human"} size="sm" />
-              {n}
+              {displayName(members[n], n)}
               {n === me.name && <span className="text-muted-foreground">(siz)</span>}
             </span>
           ),
@@ -354,6 +355,7 @@ export function TasksView({
         <Button size="sm" className="ml-auto" onClick={() => openTaskDialog({ project: project ?? (proj || undefined) })}>
           <Plus /> <span className="hidden sm:inline">Yangi task</span>
         </Button>
+        <NotificationBell />
         {!panelOpen && <PanelToggle open={false} onToggle={onTogglePanel} />}
       </header>
 
@@ -382,7 +384,7 @@ export function TasksView({
           <option value="">Kim qiladi: hamma</option>
           {assignees.map((n) => (
             <option key={n} value={n}>
-              {n}
+              {displayName(members[n], n)}
               {members[n]?.kind === "agent" ? " (agent)" : ""}
             </option>
           ))}
@@ -553,7 +555,7 @@ export function TasksView({
                       </select>
                     </td>
                     <td className="px-2 py-2">{t.assignee?.name ?? <span className="text-muted-foreground italic">hech kim</span>}</td>
-                    <td className="px-2 py-2 text-muted-foreground">{t.created_by?.name}</td>
+                    <td className="px-2 py-2 text-muted-foreground">{t.created_by && <MemberName name={t.created_by.name} />}</td>
                     <td className={cn("px-2 py-2 text-xs", overdue(t) ? "font-medium text-destructive" : "text-muted-foreground")}>{t.due ?? "—"}</td>
                     <td className="px-3 py-2 text-xs text-muted-foreground">{ago(t.updated_at)}</td>
                   </tr>

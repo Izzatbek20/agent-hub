@@ -8,7 +8,7 @@ import { Bot, CornerUpLeft, SendHorizontal, User, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Markdown } from "./Markdown"
-import { PresenceDot } from "./member"
+import { MemberName, PresenceDot } from "./member"
 
 const MAX = 64 * 1024
 
@@ -109,7 +109,7 @@ export function Composer({
     if (!mention) return []
     const q = mention.q.toLowerCase()
     return Object.values(members)
-      .filter((m) => m.name !== me.name && m.name.includes(q))
+      .filter((m) => m.name !== me.name && (m.name.includes(q) || !!m.display_name?.toLowerCase().includes(q)))
       .sort((a, b) => Number(b.name.startsWith(q)) - Number(a.name.startsWith(q)) || a.name.localeCompare(b.name))
       .slice(0, 8)
   }, [mention, members, me.name])
@@ -198,7 +198,7 @@ export function Composer({
       {replyTo && !hideReplyBar && (
         <div className="mb-2 flex items-center gap-2 rounded-md bg-muted px-2 py-1 text-xs">
           <CornerUpLeft className="size-3.5 shrink-0" />
-          <span className="font-medium">{replyTo.author.name}</span>
+          <span className="font-medium"><MemberName name={replyTo.author.name} /></span>
           <span className="truncate text-muted-foreground">{replyTo.body.replace(/\s+/g, " ").slice(0, 120)}</span>
           <Button variant="ghost" size="icon-xs" className="ml-auto" onClick={clearReply} aria-label="Bekor qilish">
             <X />
@@ -217,6 +217,7 @@ export function Composer({
                       <CommandItem key={m.id} value={m.name} onSelect={() => insertMention(m.name)}>
                         {m.kind === "agent" ? <Bot className="text-agent" /> : <User />}
                         <span className="font-medium">{m.name}</span>
+                        {m.display_name && <span className="truncate text-xs">{m.display_name}</span>}
                         <span className="truncate text-xs text-muted-foreground">{m.about ?? m.owner ?? ""}</span>
                         <PresenceDot state={m.state} className="ml-auto" />
                       </CommandItem>

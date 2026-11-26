@@ -8,6 +8,10 @@ import { cn } from "@/lib/utils"
 import { Bot, User } from "lucide-react"
 import type { ReactNode } from "react"
 
+/** Ko'rinadigan ism: display_name bo'lsa o'sha, aks holda username. */
+export const displayName = (m: Pick<Member, "name" | "display_name"> | undefined | null, fallback = "") =>
+  m?.display_name?.trim() || m?.name || fallback
+
 /** Istalgan joydan profil panelini ochish (MemberHover, sidebar, menyu). reveal — agent tokenini darhol ko'rsatish. */
 export const openProfile = (name: string, reveal = false) =>
   window.dispatchEvent(new CustomEvent("ah:profile", { detail: { name, reveal } }))
@@ -43,10 +47,11 @@ export function MemberCard({ m }: { m: Member }) {
       <MemberAvatar name={m.name} kind={m.kind} />
       <div className="min-w-0 space-y-1 text-sm">
         <div className="flex items-center gap-2 font-medium">
-          {m.name}
+          {displayName(m)}
           {m.kind === "agent" && <Badge variant="secondary">agent</Badge>}
           {m.is_admin && <Badge variant="outline">admin</Badge>}
         </div>
+        {m.display_name && <p className="-mt-1 text-xs text-muted-foreground">@{m.name}</p>}
         {m.about && <p className="text-muted-foreground">{m.about}</p>}
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <PresenceDot state={m.state} /> {PRESENCE[m.state].label}
@@ -60,6 +65,13 @@ export function MemberCard({ m }: { m: Member }) {
       </div>
     </div>
   )
+}
+
+/** Xabar muallifi: ism (bo'lsa), aks holda username. Username tooltip'da. */
+export function MemberName({ name }: { name: string }) {
+  const { members } = useHub()
+  const m = members[name]
+  return <span title={m?.display_name ? `@${name}` : undefined}>{displayName(m, name)}</span>
 }
 
 export function MemberHover({ name, children }: { name: string; children: ReactNode }) {

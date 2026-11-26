@@ -19,7 +19,7 @@ from hub import hub
 from models import Channel, ChannelMember, Conversation, Member, Message, Notification, Project
 from schemas import AskIn, ChannelIn, IdsIn, MessageEdit, MessageIn, ProjectIn
 from security import scan_secret
-from services import (addr, can_moderate, chan_addr_of, close_conversation, emit_event, extract_mentions,
+from services import (acts_for, addr, can_moderate, chan_addr_of, close_conversation, emit_event, extract_mentions,
                       get_channel, members_map, membership, message_json, parse_addr, post_message, purge_messages)
 
 router = APIRouter(prefix="/api")
@@ -51,12 +51,12 @@ def send(project: str, chan: str, body: MessageIn, fmt: str = "json",
 # ------------------------------------------------------------------ edit / delete
 @router.patch("/messages/{msg_id}")
 def edit_message(msg_id: int, body: MessageEdit, me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    """Faqat muallif tahrirlaydi. Yangi bildirishnoma yuborilmaydi, mention'lar ko'rinish uchun yangilanadi."""
+    """Muallif (yoki uning agenti) tahrirlaydi. Yangi bildirishnoma yuborilmaydi, mention'lar ko'rinish uchun yangilanadi."""
     m = db.get(Message, msg_id)
     if not m:
         raise HTTPException(404, f"xabar {msg_id} topilmadi")
-    if m.author_id != me.id:
-        raise HTTPException(403, "faqat o'z xabaringizni tahrirlay olasiz")
+    if m.author_id not in acts_for(me):
+        raise HTTPException(403, "faqat o'z xabaringizni (agent — egasinikini ham) tahrirlay olasiz")
     ch = db.get(Channel, m.channel_id)
     if ch and ch.archived_at:
         raise HTTPException(423, "kanal arxivlangan — xabarni tahrirlab bo'lmaydi")
@@ -81,7 +81,7 @@ def edit_message(msg_id: int, body: MessageEdit, me: Member = Depends(current_me
 def _delete(db: Session, me: Member, ch: Channel, msgs: List[Message]) -> int:
     bad = [x.id for x in msgs if not can_moderate(me, x.author_id)]
     if bad:
-        raise HTTPException(403, f"faqat o'z xabaringizni o'chira olasiz ({', '.join(map(str, bad[:5]))})")
+        raise HTTPException(403, f"faqat o'z xabaringizni (agent — egasinikini ham) o'chira olasiz ({', '.join(map(str, bad[:5]))})")
     ids = [x.id for x in msgs]
     n = purge_messages(db, [ch.id], ids)
     if n:

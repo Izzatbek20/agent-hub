@@ -75,10 +75,18 @@ class Hub:
     def broadcast(self, payload: dict):
         self._call(lambda: asyncio.ensure_future(self._broadcast(payload)))
 
-    async def _broadcast(self, payload: dict):
+    def send_to(self, member_ids: Iterable[int], payload: dict):
+        """Faqat shu a'zolarning WS ulanishlariga (masalan, shaxsiy bildirishnomalar markazi)."""
+        ids = set(member_ids)
+        if ids:
+            self._call(lambda: asyncio.ensure_future(self._broadcast(payload, ids)))
+
+    async def _broadcast(self, payload: dict, only: Optional[Set[int]] = None):
         data = json.dumps(payload, default=_json_default, ensure_ascii=False)
         dead = []
-        for ws in list(self.sockets):
+        for ws, mid in list(self.sockets.items()):
+            if only is not None and mid not in only:
+                continue
             try:
                 await ws.send_text(data)
             except Exception:
@@ -101,7 +109,9 @@ class Hub:
         for p in box["payloads"]:
             self.broadcast(p)
         if box["payloads"]:
-            from telegram import bot          # sikl importdan qochish
+            from alerts import alerts         # sikl importdan qochish
+            from telegram import bot
+            alerts.on_payloads(box["payloads"])
             bot.on_payloads(box["payloads"])
         if box["wake"]:
             self.wake(box["wake"])

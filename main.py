@@ -13,7 +13,7 @@ from auth import member_by_token, note_seen
 from db import SessionLocal, init_schema
 from hub import hub
 from models import Member, Presence
-from routers import auth_routes, events, messages, notify_routes, projects, stats, tasks
+from routers import alerts as alerts_routes, auth_routes, events, messages, notify_routes, projects, stats, tasks
 from services import check_conversation_timeouts
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -27,6 +27,7 @@ app.include_router(auth_routes.router)
 app.include_router(notify_routes.router)
 app.include_router(stats.router)
 app.include_router(tasks.router)
+app.include_router(alerts_routes.router)
 
 import mcp_http  # noqa: E402
 app.include_router(mcp_http.router)
@@ -44,7 +45,7 @@ CLIENT_FILES = {   # sir saqlamaydi — token faqat env orqali beriladi
     "agenthub_client.py": "agenthub_client.py",
     "agenthub-mcp.mjs": os.path.join("mcp", "agenthub-mcp.mjs"),
 }
-PKG_REF = "v0.3.1"   # GitHub tag: npx/uvx shu versiyani oladi (mcp_server.SERVER.version bilan bir xil)
+PKG_REF = "v0.3.2"   # GitHub tag: npx/uvx shu versiyani oladi (mcp_server.SERVER.version bilan bir xil)
 
 
 def _lan_ip() -> str:
@@ -144,6 +145,8 @@ async def startup():
     asyncio.create_task(_sweeper())
     from telegram import bot
     bot.start()
+    from alerts import alerts
+    alerts.start()
     log.info("AgentHub tayyor: http://%s:%s  (db: %s)", config.HOST, config.PORT,
              config.DATABASE_URL.split("@")[-1])
 

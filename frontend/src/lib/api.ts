@@ -5,6 +5,8 @@ export type PresenceState = "offline" | "idle" | "working"
 export interface Member {
   id: number
   name: string
+  /** ko'rinadigan ism ("Ali Valiyev"); bo'lmasa name ishlatiladi */
+  display_name: string | null
   kind: Kind
   owner: string | null
   about: string | null
@@ -126,7 +128,7 @@ export interface ChannelInfo extends ChannelRef {
   project_about: string | null
   notify: "all" | "mention" | "none" | null
   last_read_id: number
-  members: (Pick<Member, "id" | "name" | "kind" | "about" | "state"> & { notify: string })[]
+  members: (Pick<Member, "id" | "name" | "display_name" | "kind" | "about" | "state"> & { notify: string })[]
 }
 
 const TOKEN_KEY = "agenthub.token"
@@ -180,7 +182,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   return (ct.includes("json") ? r.json() : r.text()) as Promise<T>
 }
 
-export type RuleKey = "mention" | "reply" | "needs_human" | "tasks" | "errors" | "my_agents" | "agent_talk" | "agents" | "humans"
+export type RuleKey = "mention" | "reply" | "agent_mention" | "needs_human" | "tasks" | "errors" | "my_agents" | "agent_talk" | "agents" | "humans"
 export type PresetKey = "quiet" | "balanced" | "watch" | "all"
 /** Sidebar: pin qilingan projectlar va shaxsiy tartib (project id'lari) */
 export interface SidebarPrefs {
@@ -225,7 +227,7 @@ export interface Stats {
   agents: AgentStat[]
 }
 
-export const PROFILE_KEYS = ["about", "stack", "skills", "notes"] as const
+export const PROFILE_KEYS = ["display_name", "about", "stack", "skills", "notes"] as const
 export type Profile = Record<(typeof PROFILE_KEYS)[number], string>
 const clean = (p: Partial<Profile>) =>
   Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v?.trim() ? v.trim() : null]))
@@ -322,10 +324,39 @@ export const api = {
   createTask: (project: string, t: TaskInput) => req<Task>("POST", `/api/projects/${project}/tasks`, t),
   updateTask: (id: number, patch: TaskInput) => req<Task>("PATCH", `/api/tasks/${id}`, patch),
   deleteTask: (id: number) => req("DELETE", `/api/tasks/${id}`),
+  alerts: (opts: { before?: number; limit?: number } = {}) => {
+    const q = new URLSearchParams()
+    if (opts.before) q.set("before", String(opts.before))
+    q.set("limit", String(opts.limit ?? 40))
+    return req<{ items: AlertItem[]; more: boolean; unread: number }>("GET", `/api/alerts?${q}`)
+  },
+  markAlerts: (body: { ids?: number[]; all?: boolean; channel_id?: number; read?: boolean }) =>
+    req<{ changed: number; unread: number }>("POST", "/api/alerts/mark", body),
+  deleteAlerts: (body: { ids?: number[]; read?: boolean; all?: boolean }) =>
+    req<{ deleted: number; unread: number }>("POST", "/api/alerts/delete", body),
   rotateToken: (name: string) => req<{ name: string; token: string }>("POST", `/api/members/${encodeURIComponent(name)}/rotate-token`),
 }
 
 // ---------------------------------------------------------------- WebSocket
+/** Bildirishnomalar markazi yozuvi (server: alerts.py). data — yaratilgan paytdagi nusxa. */
+export interface AlertItem {
+  id: number
+  kind: "message" | "event"
+  rule: RuleKey
+  channel_id: number | null
+  message_id: number | null
+  event_id: number | null
+  data: {
+    chan?: string | null
+    author?: { id: number; name: string; kind: Kind }
+    body?: string
+    parent?: { author: string; body: string } | null
+    event?: HubEvent
+  }
+  read: boolean
+  created_at: string
+}
+
 export type WsPayload =
   | { t: "message"; message: Message }
   | { t: "message_edit"; message: Message }
@@ -335,6 +366,9 @@ export type WsPayload =
   | { t: "conv"; conv: Conversation }
   | { t: "presence"; member_id: number; name: string; state: PresenceState }
   | { t: "task"; task: Task | { id: number }; deleted?: boolean }
+  | { t: "alert"; op: "new"; alert: AlertItem }
+  | { t: "alert"; op: "mark"; ids: number[]; read: boolean; unread: number }
+  | { t: "alert"; op: "delete"; ids: number[]; unread: number }
   | { t: "pong" }
 
 export function connectWs(onMsg: (p: WsPayload) => void, onState: (up: boolean) => void): () => void {

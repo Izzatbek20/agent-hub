@@ -73,15 +73,20 @@ def public_url() -> str:
 
 
 def base_for(m) -> str:
-    """Shu odamga havola uchun hub manzili. U saytni nom bilan ochgan bo'lsa (masalan http://victus:8090) — o'sha;
-    localhost yoki IP bo'lsa — joriy Wi-Fi IP (IP o'zgarsa ham to'g'ri bo'ladi). AGENTHUB_PUBLIC_URL hammasidan ustun."""
+    """Shu odamga havola uchun hub manzili: u saytni qaysi manzil bilan ochgan bo'lsa — o'sha (localhost, IP yoki nom).
+    Boshqa manzil = boshqa origin = qayta login, shuning uchun aynan o'sha host. Sayt orqali kirmagan bo'lsa yoki
+    AGENTHUB_PUBLIC_URL berilgan bo'lsa — public_url(). Telegram tugmani rad etsa, send() public_url bilan qayta urinadi."""
     if os.getenv("AGENTHUB_PUBLIC_URL"):
         return public_url()
     host = (getattr(m, "seen_host", None) or "").strip()
-    name = re.sub(r":\d+$", "", host)
-    if name and name != "localhost" and not re.fullmatch(r"[\d.]+|\[[0-9a-f:.]+\]|[0-9a-f:]+", name):
+    if host and getattr(m, "seen_via", None) == "web" and re.fullmatch(r"[\w.\-]+(:\d+)?|\[[0-9a-f:.]+\](:\d+)?", host):
         return f"http://{host}"
     return public_url()
+
+
+def _public_variant(url: str) -> str:
+    """Havoladagi manzilni public_url() bilan almashtiradi (yo'l va #hash qoladi)."""
+    return re.sub(r"^https?://[^/]+", public_url(), url)
 
 
 def _plain(md: str, n: int = 160) -> str:
@@ -139,10 +144,10 @@ def math_minutes(secs) -> str:
 
 
 HEAD = {"mention": ("🔔", "sizni belgiladi"), "reply": ("↩️", "sizga javob berdi"),
+        "agent_mention": ("🔔", "agentingizni belgiladi"),
         "my_agents": ("🤖", "— agentingiz yozdi"), "agent_talk": ("🔁", "agentlar suhbatida yozdi"),
         "agents": ("💬", "yozdi"), "humans": ("💬", "yozdi")}
-PERSONAL = {"mention", "reply"}
-ORDER = ["mention", "reply", "my_agents", "agent_talk", "agents", "humans"]
+PERSONAL = notify.PERSONAL
 BATCH_S = float(os.getenv("AGENTHUB_TG_BATCH_S", "8"))     # shaxsiy bo'lmagan xabarlar shu oynada yig'iladi
 
 
@@ -259,8 +264,9 @@ class Bot:
             if e.code == 429 and e.retry_after:
                 time.sleep(min(e.retry_after, 30))
                 return self.send(chat_id, text, button)
-            if e.code == 400 and button:                 # tugma URL'i rad etilsa (masalan LAN IP) — tugmasiz
-                return self.send(chat_id, text)
+            if e.code == 400 and button:                 # tugma URL'i rad etilsa (masalan localhost):
+                alt = _public_variant(button[1])          # avval umumiy manzil bilan, bo'lmasa — tugmasiz
+                return self.send(chat_id, text, (button[0], alt) if alt != button[1] else None)
             if e.code == 400 and "parse" in e.desc.lower():   # HTML xatosi — oddiy matn
                 plain = html.unescape(re.sub(r"<[^>]+>", "", text))
                 try:
@@ -328,62 +334,21 @@ class Bot:
 
     def _deliver(self, p: dict):
         from hub import hub
-        from models import Channel, ChannelMember, Member, Message, Project
+        from models import Member
         db = SessionLocal()
         try:
-            humans = (db.query(Member).filter(Member.kind == "human", Member.deleted_at.is_(None),
-                                              Member.tg_chat_id.isnot(None)).all())
-            if not humans:
-                return
-            members = {m.id: m for m in db.query(Member).all()}
-            if p["t"] == "message":
-                msg = dict(p["message"])
-                cms = {r.member_id: r.notify for r in db.query(ChannelMember)
-                       .filter(ChannelMember.channel_id == msg["channel_id"])}
-                parent = db.get(Message, msg["reply_to"]) if msg.get("reply_to") else None
-                pa = members.get(parent.author_id) if parent else None
-                if parent and pa:
-                    msg["_parent"] = {"author": pa.name, "kind": pa.kind, "body": parent.body or ""}
-                kinds = [m.kind for m in members.values() if m.name in (msg.get("mentions") or [])]
-                for h in humans:
-                    rules = notify.rules_of(h)
-                    if rules["tg_only_away"] and hub.is_watching(h.id):
-                        continue
-                    hit = notify.message_reasons(h, msg, joined=h.id in cms, notify=cms.get(h.id),
-                                                 parent_author_id=pa.id if pa else None, members=members,
-                                                 mentioned_kinds=kinds, parent_kind=pa.kind if pa else None)
-                    hit = [r for r in ORDER if r in hit and rules["tg"].get(r)]
-                    if not hit:
-                        continue
-                    if hit[0] in PERSONAL:
-                        self.send(h.tg_chat_id, *self._fmt_message(msg, hit[0], base_for(h)))
+            humans = [h for h in db.query(Member).filter(Member.kind == "human", Member.deleted_at.is_(None),
+                                                          Member.tg_chat_id.isnot(None)).all()
+                      if not (notify.rules_of(h)["tg_only_away"] and hub.is_watching(h.id))]
+            ctx, hits = notify.targets(db, p, "tg", humans)
+            for h, rule in hits:
+                if p["t"] == "message":
+                    if rule in PERSONAL:
+                        self.send(h.tg_chat_id, *self._fmt_message(ctx, rule, base_for(h)))
                     else:
-                        self._queue_batch(h.tg_chat_id, msg, hit[0], base_for(h))
-            else:
-                e = p["event"]
-                rule = notify.event_rule(e["type"])
-                if not rule:
-                    return
-                chan = None
-                if e.get("channel_id"):
-                    c = db.get(Channel, e["channel_id"])
-                    pr = db.get(Project, c.project_id) if c else None
-                    chan = f"{pr.slug}/{c.slug}" if c and pr else None
-                cms = {r.member_id for r in db.query(ChannelMember).filter(ChannelMember.channel_id == e["channel_id"])} \
-                    if e.get("channel_id") else None
-                actor = next((m for m in members.values() if m.name == e.get("actor")), None)
-                for h in humans:
-                    rules = notify.rules_of(h)
-                    if not rules["tg"].get(rule) or (rules["tg_only_away"] and hub.is_watching(h.id)):
-                        continue
-                    if rule == "tasks":
-                        if not notify.task_wanted(h, e):
-                            continue
-                    else:
-                        mine = actor is not None and actor.owner_id == h.id
-                        if cms is not None and h.id not in cms and not mine:
-                            continue
-                    self.send(h.tg_chat_id, *self._fmt_event(e, rule, chan, base_for(h)))
+                        self._queue_batch(h.tg_chat_id, ctx, rule, base_for(h))
+                else:
+                    self.send(h.tg_chat_id, *self._fmt_event(ctx["event"], rule, ctx["chan"], base_for(h)))
         except Exception:
             log.exception("telegram bildirishnomasi yuborilmadi")
         finally:

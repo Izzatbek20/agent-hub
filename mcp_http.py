@@ -86,6 +86,11 @@ async def run_tool(me: Member, name: str, a: dict) -> str:
             body = MessageIn(body=a["text"], reply_to=a.get("reply_to"), close=bool(a.get("close")))
             return _text(await T(_sync, me, messages.send, project=p, chan=c, body=body, fmt="compact"))
         if name == "edit":
+            if a.get("delete"):
+                await T(_sync, me, messages.delete_message, msg_id=int(a["msg_id"]))
+                return f"ok: msg {int(a['msg_id'])} o'chirildi"
+            if not a.get("text"):
+                raise ToolError("text kerak (yoki delete=true)")
             m = await T(_sync, me, messages.edit_message, msg_id=int(a["msg_id"]), body=MessageEdit(body=a["text"]))
             return f"ok: msg {m['id']} tahrirlandi (#{m['chan']})"
         if name == "ask":

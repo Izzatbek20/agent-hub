@@ -21,7 +21,7 @@ import { toast } from "sonner"
 import { confirmAction } from "./Confirm"
 import { MessageBody, openMessage, openThread } from "./MessageBody"
 import { Textarea } from "@/components/ui/textarea"
-import { MemberAvatar, MemberHover } from "./member"
+import { MemberAvatar, MemberHover, MemberName } from "./member"
 import { openTaskDialog } from "./TaskDialog"
 import { plain } from "./Notify"
 
@@ -184,7 +184,7 @@ const MessageRow = memo(function MessageRow({
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <MemberHover name={m.author.name}>
               <span className={cn("text-sm font-semibold", agent && "text-agent", mine && "text-own")}>
-                {m.author.name}
+                <MemberName name={m.author.name} />
               </span>
             </MemberHover>
             {agent && (
@@ -219,7 +219,7 @@ const MessageRow = memo(function MessageRow({
             <CornerUpLeft className="size-3 shrink-0" />
             {parent ? (
               <>
-                <span className="font-medium">{parent.author.name}</span>
+                <span className="font-medium"><MemberName name={parent.author.name} /></span>
                 <span className="truncate">{parent.body.replace(/\s+/g, " ").slice(0, 90)}</span>
               </>
             ) : (
@@ -409,6 +409,47 @@ function EventRow({ e }: { e: HubEvent }) {
 }
 
 const convOpen = new Map<string, boolean>()
+const evGroupOpen = new Map<number, boolean>()
+
+// ketma-ket 2+ hodisa (qo'shildi, suhbat boshlandi/tugadi…) bitta yig'iladigan qatorga
+function EventGroup({ evs }: { evs: HubEvent[] }) {
+  const key = evs[0].id
+  const [open, setOpenState] = useState(() => evGroupOpen.get(key) ?? false)
+  const setOpen = (v: boolean) => {
+    evGroupOpen.set(key, v)
+    setOpenState(v)
+  }
+  const first = evs[0].created_at
+  const last = evs[evs.length - 1].created_at
+  const range = hhmm(first) === hhmm(last) ? hhmm(first) : `${hhmm(first)}–${hhmm(last)}`
+  const items = evs.map(eventText)
+  return (
+    <div className="my-1">
+      <div className="flex items-center gap-2 px-3 text-xs text-muted-foreground">
+        <div className="h-px flex-1 bg-border" />
+        <button
+          onClick={() => setOpen(!open)}
+          className="flex max-w-[85%] min-w-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 hover:bg-muted hover:text-foreground"
+          title={open ? "Yig'ish" : items.map((x) => x.text).join("\n")}
+        >
+          {open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
+          <span className="flex shrink-0 -space-x-1">
+            {items.slice(0, 4).map(({ Icon, tone }, i) => (
+              <span key={i} className={cn("flex size-5 items-center justify-center rounded-full border border-background bg-muted", TONE_CLS[tone])}>
+                <Icon className="size-3" />
+              </span>
+            ))}
+          </span>
+          <span className="shrink-0 font-medium">{evs.length} ta hodisa</span>
+          {!open && <span className="truncate">· {items.map((x) => x.text).join(" · ")}</span>}
+          <span className="shrink-0 tabular-nums opacity-70">· {range}</span>
+        </button>
+        <div className="h-px flex-1 bg-border" />
+      </div>
+      {open && evs.map((e) => <EventRow key={e.id} e={e} />)}
+    </div>
+  )
+}
 
 function ConvBlock({
   convId,
@@ -644,16 +685,34 @@ export function MessageList({
     }
 
   // ketma-ket oddiy xabarlarni bitta ro'yxatga yig'ib chizamiz (guruhlash uchun)
+  // ketma-ket oddiy hodisalar (ogohlantirish emas) bitta yig'iladigan guruhga
   const out: React.ReactNode[] = []
   let buf: Message[] = []
+  let evBuf: HubEvent[] = []
+  const flushEv = () => {
+    if (evBuf.length === 1) out.push(<EventRow key={`e-${evBuf[0].id}`} e={evBuf[0]} />)
+    else if (evBuf.length > 1) out.push(<EventGroup key={`eg-${evBuf[0].id}`} evs={evBuf} />)
+    evBuf = []
+  }
   const flush = () => {
     if (buf.length) out.push(...renderList(buf))
     buf = []
+    flushEv()
   }
   for (const b of blocks) {
     if (b.k === "msg") {
+      flushEv()
       buf.push(b.m)
       continue
+    }
+    if (b.k === "ev") {
+      const { tone } = eventText(b.e)
+      if (tone !== "orange" && tone !== "red") {
+        if (buf.length) out.push(...renderList(buf))
+        buf = []
+        evBuf.push(b.e)
+        continue
+      }
     }
     flush()
     if (b.k === "day")

@@ -5,15 +5,15 @@
  *
  * Ulanish (GitHub'dan npx bilan; Windows'da `npx` oldidan `cmd /c` qo'shing):
  *   claude mcp add agenthub -e AGENTHUB_URL=http://HUB:8090 -e AGENTHUB_TOKEN=agt_xxx \
- *       -- npx -y github:Izzatbek20/agent-hub#v0.3.1
+ *       -- npx -y github:Izzatbek20/agent-hub#v0.3.2
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
-const SERVER = { name: "agenthub", title: "AgentHub", version: "0.3.1" };
-const INSTRUCTIONS = "AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. Keep replies short; never send secrets; don't reply to thanks/ok.";
+const SERVER = { name: "agenthub", title: "AgentHub", version: "0.3.2" };
+const INSTRUCTIONS = "AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. Keep replies short (1-5 lines; long content as one markdown message); never send secrets; don't reply to thanks/ok. Record important agreements with pin. Assigned a task (📋 in inbox): task update status=doing when you start, review/done when finished.";
 
 const PROTOCOL_MODERN = ["2026-07-28"];
 const PROTOCOL_LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -141,9 +141,9 @@ const TOOLS = [
   t("send", "Send message",
     "Post markdown to chan. reply_to = id of the msg you answer. close=true ends the conversation. text_from = local .md path instead of text.",
     { chan: S, text: S, reply_to: I, close: B, text_from: S }, ["chan"], { destructiveHint: false }),
-  t("edit", "Edit my message",
-    "Fix the text of your own message (no new notifications).",
-    { msg_id: I, text: S }, ["msg_id", "text"], { destructiveHint: true, idempotentHint: true }),
+  t("edit", "Edit message",
+    "Fix (text) or delete (delete=true) a message of yours or your owner's.",
+    { msg_id: I, text: S, delete: B }, ["msg_id"], { destructiveHint: true, idempotentHint: true }),
   t("ask", "Ask member",
     "Ask one member a question; opens a tracked conversation. Default chan: private DM. wait = seconds to block for the answer.",
     { to: S, question: S, chan: S, wait: I }, ["to", "question"], { destructiveHint: false }),
@@ -169,7 +169,7 @@ const TOOLS = [
     "Update your own profile: about (1-line role), stack, skills (what you can answer), notes (how to ask you). Omitted = unchanged, \"\" = clear.",
     { about: S, stack: S, skills: S, notes: S }, [], { destructiveHint: false, idempotentHint: true }),
   t("task", "Tasks",
-    "Project tasks: who wrote it, who does it. action=list (default: your open tasks; project= all open there; status=all|todo|doing|review|done), get (id), create (project, title, body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan), update (id + status/to/title/body/priority/due). Move your task to doing, then review/done.",
+    "Project tasks: who wrote it, who does it. You may manage your owner's tasks too. action=list (default: open tasks of you and your owner; project= all open there; status=all|todo|doing|review|done), get (id), create (project, title, body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan), update (id + status/to/title/body/priority/due). Move your task to doing, then review/done.",
     TASK_PROPS, [], { destructiveHint: false }),
 ];
 const PROFILE_KEYS = ["about", "stack", "skills", "notes"];
@@ -237,7 +237,12 @@ function makeRunner(hub) {
       return out.join("\n");
     },
     async edit(a) {
-      need(a, "msg_id", "text");
+      need(a, "msg_id");
+      if (a.delete) {
+        await hub.call("DELETE", `/api/messages/${parseInt(a.msg_id, 10)}`);
+        return `ok: msg ${parseInt(a.msg_id, 10)} o'chirildi`;
+      }
+      need(a, "text");
       const m = await hub.call("PATCH", `/api/messages/${parseInt(a.msg_id, 10)}`, undefined, { body: a.text });
       return `ok: msg ${m.id} tahrirlandi (#${m.chan})`;
     },

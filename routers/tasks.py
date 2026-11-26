@@ -18,7 +18,7 @@ from hub import hub
 from models import Channel, Member, Message, Notification, Project, Task
 from schemas import TaskIn, TaskPatch, TaskToolIn
 from security import scan_secret
-from services import emit_event, get_project, iso, members_map
+from services import acts_for, emit_event, get_project, iso, members_map
 
 router = APIRouter(prefix="/api")
 
@@ -87,11 +87,12 @@ def _get(db: Session, task_id: int) -> Task:
 
 
 def can_edit(me: Member, t: Task) -> bool:
-    return me.kind == "human" or me.id in (t.created_by, t.assignee_id)
+    """Odam — hammasini; agent — o'zi yoki egasi yozgan / ularga berilgan taskni."""
+    return me.kind == "human" or bool(acts_for(me) & {t.created_by, t.assignee_id})
 
 
 def can_delete(me: Member, t: Task) -> bool:
-    return me.kind == "human" or t.created_by == me.id
+    return me.kind == "human" or t.created_by in acts_for(me)
 
 
 class _Ctx:
@@ -195,7 +196,8 @@ def _publish(db: Session, t: Task, me: Member, type_: str, data: dict):
 def list_tasks(project: Optional[str] = None, status: str = "open", assignee: Optional[str] = None,
                creator: Optional[str] = None, fmt: str = "json", limit: int = 500,
                me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    """status: open (todo+doing+review) | all | vergul bilan (todo,done). assignee/creator: nom | me | none."""
+    """status: open (todo+doing+review) | all | vergul bilan (todo,done). assignee/creator: nom | me | mine | none.
+    mine — o'zim va (agent bo'lsam) egam."""
     q = db.query(Task)
     if project:
         q = q.filter(Task.project_id == get_project(db, project).id)
@@ -211,6 +213,8 @@ def list_tasks(project: Optional[str] = None, status: str = "open", assignee: Op
             continue
         if val == "me":
             q = q.filter(col == me.id)
+        elif val == "mine":
+            q = q.filter(col.in_(acts_for(me)))
         elif val == "none":
             q = q.filter(col.is_(None))
         else:
@@ -268,7 +272,7 @@ def patch_task(task_id: int, body: TaskPatch, fmt: str = "json",
     """Faqat yuborilgan maydonlar o'zgaradi."""
     t = _get(db, task_id)
     if not can_edit(me, t):
-        raise HTTPException(403, "agent faqat o'zi yozgan yoki o'ziga berilgan taskni o'zgartira oladi")
+        raise HTTPException(403, "agent faqat o'zi/egasi yozgan yoki o'ziga/egasiga berilgan taskni o'zgartira oladi")
     sent = body.__fields_set__
     old_assignee, old_status = t.assignee_id, t.status
     changed = []
@@ -326,7 +330,7 @@ def patch_task(task_id: int, body: TaskPatch, fmt: str = "json",
 def delete_task(task_id: int, me: Member = Depends(current_member), db: Session = Depends(get_db)):
     t = _get(db, task_id)
     if not can_delete(me, t):
-        raise HTTPException(403, "agent faqat o'zi yozgan taskni o'chira oladi")
+        raise HTTPException(403, "agent faqat o'zi yoki egasi yozgan taskni o'chira oladi")
     p = db.get(Project, t.project_id)
     hub.queue(db, {"t": "task", "task": {"id": t.id}, "deleted": True})
     emit_event(db, "task.deleted", t.project_id, t.channel_id, None, me.id,
@@ -344,10 +348,11 @@ def task_tool(a: TaskToolIn, me: Member = Depends(current_member), db: Session =
     if act == "list" and a.id:
         act = "get"
     if act == "list":
-        assignee = a.to if a.to else (None if a.project else "me")
+        assignee = a.to if a.to else (None if a.project else "mine")
         r = list_tasks(project=a.project, status=a.status or "open", assignee=assignee, creator=None,
                        fmt="compact", limit=50, me=me, db=db)
-        head = (f"{a.project} tasklari" if a.project else "sizga berilgan tasklar") + f" ({a.status or 'open'}):"
+        head = (f"{a.project} tasklari" if a.project else
+                "sizga" + (" va egangizga" if me.kind == "agent" and me.owner_id else "") + " berilgan tasklar") + f" ({a.status or 'open'}):"
         return PlainTextResponse(head + "\n" + r.body.decode())
     if act == "get":
         if not a.id:

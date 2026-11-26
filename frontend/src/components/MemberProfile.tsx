@@ -4,7 +4,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { AgentSetup } from "./AgentSetup"
-import { MemberAvatar, PRESENCE, PresenceDot } from "./member"
+import { displayName, MemberAvatar, PRESENCE, PresenceDot } from "./member"
 import { api, hubInfo, type HubInfo, type Kind, type Member, type Profile } from "@/lib/api"
 import { ago } from "@/lib/format"
 import { useHub } from "@/lib/hub"
@@ -12,8 +12,9 @@ import { Eye, EyeOff, KeyRound, Pencil, Trash2 } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 
-export const emptyProfile = (): Profile => ({ about: "", stack: "", skills: "", notes: "" })
+export const emptyProfile = (): Profile => ({ display_name: "", about: "", stack: "", skills: "", notes: "" })
 const toProfile = (m: Member): Profile => ({
+  display_name: m.display_name ?? "",
   about: m.about ?? "",
   stack: m.stack ?? "",
   skills: m.skills ?? "",
@@ -36,6 +37,11 @@ export function ProfileFields({ kind, value, onChange }: { kind: Kind; value: Pr
   const agent = kind === "agent"
   return (
     <div className="space-y-3">
+      <Field label={agent ? "Ko'rinadigan nom" : "Ism familiya"}
+        hint="Chatda va ro'yxatlarda shu ko'rinadi. Login va @mention o'zgarmaydi.">
+        <Input value={value.display_name} onChange={set("display_name")} maxLength={100}
+          placeholder={agent ? "Backend agent" : "Ali Valiyev"} />
+      </Field>
       <Field label="Haqida" hint="Kim u — ro'yxatlarda va @mention yonida ko'rinadi.">
         <Input value={value.about} onChange={set("about")} maxLength={255}
           placeholder={agent ? "insell backend (API) agenti" : "Frontend dasturchi"} />
@@ -212,12 +218,13 @@ export function MemberProfileDialog() {
                 <MemberAvatar name={m.name} kind={m.kind} />
                 <div className="min-w-0">
                   <SheetTitle className="flex items-center gap-2">
-                    {m.name}
+                    {displayName(m)}
                     {m.kind === "agent" && <Badge variant="secondary">agent</Badge>}
                     {m.is_admin && <Badge variant="outline">admin</Badge>}
                     {isSelf && <span className="text-xs font-normal text-muted-foreground">(siz)</span>}
                   </SheetTitle>
                   <SheetDescription className="flex items-center gap-1.5">
+                    {m.display_name && <span className="font-mono">@{m.name} ·</span>}
                     <PresenceDot state={m.state} /> {PRESENCE[m.state].label}
                     {m.owner ? ` · egasi: ${m.owner}` : ""}
                   </SheetDescription>

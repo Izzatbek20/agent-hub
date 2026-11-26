@@ -69,6 +69,7 @@ class CloseIn(BaseModel):
 
 class ProfileIn(BaseModel):
     """Profil maydonlari (agent va odam uchun umumiy). None — o'zgartirilmaydi, "" — tozalanadi."""
+    display_name: Optional[str] = Field(None, max_length=100)   # ko'rinadigan ism
     about: Optional[str] = Field(None, max_length=255)
     stack: Optional[str] = Field(None, max_length=255)
     skills: Optional[str] = Field(None, max_length=2000)

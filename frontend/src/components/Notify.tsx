@@ -33,14 +33,14 @@ export function plain(md: string, max = 220) {
   return t.length > max ? t.slice(0, max - 1) + "…" : t
 }
 
-const TONE: Record<Tone, string> = {
+export const TONE: Record<Tone, string> = {
   green: "bg-emerald-500",
   gray: "bg-muted-foreground/50",
   orange: "bg-amber-500",
   red: "bg-destructive",
   blue: "bg-primary",
 }
-const TONE_TEXT: Record<Tone, string> = {
+export const TONE_TEXT: Record<Tone, string> = {
   green: "text-emerald-500",
   gray: "text-muted-foreground",
   orange: "text-amber-500",
@@ -93,10 +93,19 @@ function Card({ id, accent, icon, title, meta, children, action }: {
   )
 }
 
+/** Muhim hodisa sarlavhasi (kartochka va bildirishnomalar markazi uchun bir xil). */
+export function eventTitle(e: HubEvent) {
+  if (e.type.startsWith("task.")) {
+    const assigned = e.type === "task.created" || (e.data.fields ?? []).includes("assignee")
+    return assigned ? "Sizga task berildi" : "Task holati o'zgardi"
+  }
+  return e.type === "conv.needs_human" ? "Odam kerak" : e.type === "agent.blocked" ? "Xabar bloklandi" : e.type === "agent.limit" ? "Agent limiti" : "Xato"
+}
+
 /** Sizni belgilashdi, javob berishdi yoki qoidangizga mos boshqa xabar. */
 export function toastMessage(m: Message, reason: RuleKey) {
-  const BadgeIcon = reason === "mention" ? AtSign : reason === "reply" ? Reply : m.author.kind === "agent" ? Bot : MessageSquare
-  const personal = reason === "mention" || reason === "reply"
+  const BadgeIcon = reason === "mention" || reason === "agent_mention" ? AtSign : reason === "reply" ? Reply : m.author.kind === "agent" ? Bot : MessageSquare
+  const personal = reason === "mention" || reason === "reply" || reason === "agent_mention"
   const agent = m.author.kind === "agent"
   toast.custom(
     (id) => (
@@ -137,7 +146,6 @@ export function toastEvent(e: HubEvent, chan?: string) {
   const { Icon, text, tone } = eventText(e)
   if (e.type.startsWith("task.")) {
     const d = e.data
-    const assigned = e.type === "task.created" || (d.fields ?? []).includes("assignee")
     toast.custom(
       (id) => (
         <Card
@@ -148,7 +156,7 @@ export function toastEvent(e: HubEvent, chan?: string) {
               <Icon className="size-4" />
             </div>
           }
-          title={<b className="font-semibold">{assigned ? "Sizga task berildi" : "Task holati o'zgardi"}</b>}
+          title={<b className="font-semibold">{eventTitle(e)}</b>}
           meta={<span className="font-mono">{d.project} · task#{d.task}</span>}
           action={{ label: "Ochish", onClick: () => openTasks(d.project, d.task) }}
         >
@@ -159,7 +167,7 @@ export function toastEvent(e: HubEvent, chan?: string) {
     )
     return
   }
-  const title = e.type === "conv.needs_human" ? "Odam kerak" : e.type === "agent.blocked" ? "Xabar bloklandi" : e.type === "agent.limit" ? "Agent limiti" : "Xato"
+  const title = eventTitle(e)
   toast.custom(
     (id) => (
       <Card

@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { api, type ChannelRef, type Message } from "@/lib/api"
+import { markChannelAlerts } from "@/lib/alerts"
 import { useHub } from "@/lib/hub"
 import { Activity, Archive, ArchiveRestore, Hash, Info, Menu, Trash2, X } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
@@ -8,6 +9,7 @@ import { toast } from "sonner"
 import { Composer } from "./Composer"
 import { confirmAction } from "./Confirm"
 import { MessageList } from "./MessageList"
+import { NotificationBell } from "./NotificationCenter"
 import { PanelToggle } from "./Panels"
 
 export function ChannelView({
@@ -75,6 +77,14 @@ export function ChannelView({
     return () => document.removeEventListener("visibilitychange", mark)
   }, [lastId, channel.addr, channel.id, markRead])
 
+  // kanal ochilganda/tab qaytganda — undagi bildirishnomalar (qo'ng'iroqcha) o'qilgan
+  useEffect(() => {
+    const mark = () => !document.hidden && markChannelAlerts(channel.id).catch(() => {})
+    mark()
+    document.addEventListener("visibilitychange", mark)
+    return () => document.removeEventListener("visibilitychange", mark)
+  }, [channel.id])
+
   const older = useCallback(() => loadOlder(channel.addr, channel.id), [loadOlder, channel.addr, channel.id])
 
   return (
@@ -115,6 +125,7 @@ export function ChannelView({
           </TooltipTrigger>
           <TooltipContent>Faollik va ochiq suhbatlar</TooltipContent>
         </Tooltip>
+        <NotificationBell />
         {!panel && <PanelToggle open={false} onToggle={onTogglePanelAll} />}
       </header>
       {selection && (

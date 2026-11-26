@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Set
 RULES = {
     "mention": "Meni belgilashganda (@ism)",
     "reply": "Xabarimga javob berishganda",
+    "agent_mention": "Agentimni belgilashganda (@agentim)",
     "needs_human": "“Odam kerak” — agentlar kelisha olmadi",
     "tasks": "Menga task berilganda / tasklarim holati o'zgarganda",
     "errors": "Xato, limit, bloklangan xabar",
@@ -22,12 +23,13 @@ RULES = {
 _ON = lambda *keys: {k: k in keys for k in RULES}  # noqa: E731
 
 PRESETS = {
-    "quiet": {"web": _ON("mention", "reply", "needs_human", "tasks"),
+    "quiet": {"web": _ON("mention", "reply", "agent_mention", "needs_human", "tasks"),
               "tg": _ON("mention", "needs_human", "tasks")},
-    "balanced": {"web": _ON("mention", "reply", "needs_human", "tasks", "errors", "my_agents"),
-                 "tg": _ON("mention", "reply", "needs_human", "tasks")},
-    "watch": {"web": _ON("mention", "reply", "needs_human", "tasks", "errors", "my_agents", "agent_talk", "agents"),
-              "tg": _ON("mention", "reply", "needs_human", "tasks", "errors", "my_agents")},
+    "balanced": {"web": _ON("mention", "reply", "agent_mention", "needs_human", "tasks", "errors", "my_agents"),
+                 "tg": _ON("mention", "reply", "agent_mention", "needs_human", "tasks")},
+    "watch": {"web": _ON("mention", "reply", "agent_mention", "needs_human", "tasks", "errors", "my_agents", "agent_talk",
+                         "agents"),
+              "tg": _ON("mention", "reply", "agent_mention", "needs_human", "tasks", "errors", "my_agents")},
     "all": {"web": _ON(*RULES), "tg": _ON(*RULES)},
 }
 DEFAULT_PRESET = "balanced"
@@ -70,6 +72,11 @@ def message_reasons(h, msg: dict, *, joined: bool, notify: Optional[str], parent
         out.add("mention")
     if parent_author_id == h.id:
         out.add("reply")
+    # mening agentimni belgilashdi (agentning o'zi yoki men emas — ular yuqorida/pastda)
+    mentioned = set(msg.get("mentions") or []) - {h.name}
+    if mentioned and any(getattr(x, "owner_id", None) == h.id and x.name in mentioned and x.id != a.get("id")
+                         for x in members.values()):
+        out.add("agent_mention")
     author = members.get(a.get("id"))
     if a.get("kind") == "agent" and author is not None and getattr(author, "owner_id", None) == h.id:
         out.add("my_agents")
@@ -100,3 +107,61 @@ def event_rule(event_type: str) -> Optional[str]:
 def task_wanted(h, event: dict) -> bool:
     """Task hodisasi shu odamga tegishlimi (unga berildi yoki u yozgan/bajarayotgan task holati o'zgardi)."""
     return h.name in ((event.get("data") or {}).get("notify") or [])
+
+
+# Xabar qoidalari ustuvorligi (birinchi mos kelgani — sabab) va "shaxsiy" qoidalar
+ORDER = ["mention", "reply", "agent_mention", "my_agents", "agent_talk", "agents", "humans"]
+PERSONAL = {"mention", "reply", "agent_mention"}
+
+
+def targets(db, p: dict, where: str, humans: list):
+    """WS payload (message/event) qaysi odamlarga, qaysi qoida bilan boradi (where: 'web' | 'tg').
+    Telegram ham, bildirishnomalar markazi (alerts.py) ham shuni ishlatadi — frontend lib/notify.ts bilan bir xil mantiq.
+    Qaytaradi: (ctx, [(odam, qoida)]); ctx — message uchun xabar dict (+_parent), event uchun {"event", "chan"}."""
+    from models import Channel, ChannelMember, Member, Message, Project
+    if not humans or p.get("t") not in ("message", "event"):
+        return None, []
+    members = {m.id: m for m in db.query(Member).all()}
+    out = []
+    if p["t"] == "message":
+        msg = dict(p["message"])
+        cms = {r.member_id: r.notify for r in db.query(ChannelMember)
+               .filter(ChannelMember.channel_id == msg["channel_id"])}
+        parent = db.get(Message, msg["reply_to"]) if msg.get("reply_to") else None
+        pa = members.get(parent.author_id) if parent else None
+        if parent and pa:
+            msg["_parent"] = {"author": pa.name, "kind": pa.kind, "body": parent.body or ""}
+        kinds = [m.kind for m in members.values() if m.name in (msg.get("mentions") or [])]
+        for h in humans:
+            rules = rules_of(h)
+            hit = message_reasons(h, msg, joined=h.id in cms, notify=cms.get(h.id),
+                                  parent_author_id=pa.id if pa else None, members=members,
+                                  mentioned_kinds=kinds, parent_kind=pa.kind if pa else None)
+            rule = next((r for r in ORDER if r in hit and rules[where].get(r)), None)
+            if rule:
+                out.append((h, rule))
+        return msg, out
+    e = p["event"]
+    rule = event_rule(e["type"])
+    if not rule:
+        return None, []
+    chan = None
+    if e.get("channel_id"):
+        c = db.get(Channel, e["channel_id"])
+        pr = db.get(Project, c.project_id) if c else None
+        chan = f"{pr.slug}/{c.slug}" if c and pr else None
+    cms = {r.member_id for r in db.query(ChannelMember).filter(ChannelMember.channel_id == e["channel_id"])} \
+        if e.get("channel_id") else None
+    actor = next((m for m in members.values() if m.name == e.get("actor")), None)
+    for h in humans:
+        if not rules_of(h)[where].get(rule):
+            continue
+        if rule == "tasks":
+            if not task_wanted(h, e):
+                continue
+        else:
+            mine = actor is not None and actor.owner_id == h.id
+            if cms is not None and h.id not in cms and not mine:
+                continue
+        out.append((h, rule))
+    return {"event": e, "chan": chan}, out

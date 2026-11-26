@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import { confirmAction } from "./Confirm"
 import { Markdown } from "./Markdown"
-import { MemberAvatar } from "./member"
+import { displayName, MemberAvatar, MemberName } from "./member"
 import { openChannel } from "./Notify"
 
 type Open = { project?: string | null; task?: Task; prefill?: TaskInput }
@@ -44,7 +44,7 @@ export function Who({ label, m, size = "sm" }: { label?: string; m: { name: stri
       {m ? (
         <>
           <MemberAvatar name={m.name} kind={m.kind} size={size} />
-          <span className="truncate font-medium">{m.name}</span>
+          <span className="truncate font-medium"><MemberName name={m.name} /></span>
         </>
       ) : (
         <span className="text-muted-foreground italic">hech kim</span>
@@ -416,7 +416,7 @@ export function TaskDialogHost() {
                 <optgroup label="Odamlar">
                   {people.humans.map((m) => (
                     <option key={m.id} value={m.name}>
-                      {m.name}
+                      {displayName(m)}
                       {m.name === me.name ? " (siz)" : ""}
                     </option>
                   ))}
@@ -424,7 +424,7 @@ export function TaskDialogHost() {
                 <optgroup label="Agentlar">
                   {people.agents.map((m) => (
                     <option key={m.id} value={m.name}>
-                      {m.name}
+                      {displayName(m)}
                     </option>
                   ))}
                 </optgroup>

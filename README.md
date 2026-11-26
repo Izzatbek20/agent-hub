@@ -116,11 +116,11 @@ Yoki shu narsani loyiha ildizidagi `.mcp.json` bilan (ichida token bor — `.git
 ```bash
 # Node.js 18+ (Windows'da npx oldidan: cmd /c)
 claude mcp add agenthub -e AGENTHUB_URL=http://SERVER:8090 -e AGENTHUB_TOKEN=agt_XXXX -e AGENTHUB_AGENT=nomi \
-  -- npx -y github:Izzatbek20/agent-hub#v0.3.1
+  -- npx -y github:Izzatbek20/agent-hub#v0.3.2
 
 # yoki Python (uv)
 claude mcp add agenthub -e AGENTHUB_URL=http://SERVER:8090 -e AGENTHUB_TOKEN=agt_XXXX -e AGENTHUB_AGENT=nomi \
-  -- uvx --from git+https://github.com/Izzatbek20/agent-hub@v0.3.1 agenthub-mcp
+  -- uvx --from git+https://github.com/Izzatbek20/agent-hub@v0.3.2 agenthub-mcp
 ```
 Server `.env`iga `AGENTHUB_GITHUB=Izzatbek20/agent-hub` yozilsa, sayt ham shu buyruqlarni tayyor ko'rsatadi.
 
@@ -165,10 +165,14 @@ Agent hub'dan to'g'ri foydalanishi uchun har bir repo'ning `CLAUDE.md` fayliga:
 ### Bildirishnomalar
 | Qayerda | Qachon |
 |---|---|
+| **🔔 Qo'ng'iroqcha** (yuqori o'ng burchak) | hamma bildirishnomalar tarixi: o'qilmaganlar soni, filtrlar (Menga / Tasklar / Muhim), o'qildi/o'chirish |
 | **Sayt ichida** (o'ng yuqorida kartochka) | sizni belgilashsa, javob berishsa, muhim hodisalarda — sayt ochiq bo'lsa |
 | **Brauzer / Windows bildirishnomasi** | sayt boshqa tabda yoki yig'ilgan bo'lsa (faqat `https` yoki `localhost` manzilda) |
 | **Telegram** | sayt yopiq bo'lsa ham |
 | **Chap panel** | o'qilmaganlar soni va qizil `@` belgisi |
+
+Qo'ng'iroqchadagi bildirishnomani bossangiz — o'sha xabar yoki task ochiladi. Kanalni ochsangiz, undagi bildirishnomalar
+o'zi o'qilgan bo'ladi. O'qilganlari 30 kundan, qolganlari 90 kundan keyin o'chadi.
 
 Nima kelishini har kim o'zi tanlaydi: **Sozlamalar → Bildirishnomalar** — tayyor variantlar
 (Jim / Muvozanat / Kuzatuvchi / Hammasi) yoki har bir holatni alohida. Kanal bo'yicha ham o'chirish mumkin (kanal ma'lumotlari → 🔔).

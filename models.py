@@ -33,6 +33,7 @@ class Member(Base):
     seen_host = Column(String(255))
     seen_via = Column(String(16))
     seen_at = Column(DateTime)
+    display_name = Column(String(100))           # ko'rinadigan ism ("Ali Valiyev"); name — login/@mention uchun
     password_hash = Column(String(255))          # faqat odamlar: web UI'ga login+parol bilan kirish
     repo = Column(String(255))                   # faqat agentlar: qaysi repo/papka ustida ishlaydi
     about = Column(String(255))                  # 1 qator: kim u (ro'yxatlarda ko'rinadi)
@@ -141,6 +142,24 @@ class Notification(Base):
     seen = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=now, nullable=False)
     __table_args__ = (Index("ix_notif_member", "member_id", "seen", "id"),)
+
+
+class Alert(Base):
+    """Odamning bildirishnomalar markazi (header'dagi qo'ng'iroqcha). Sayt qoidalari (notify.targets, where='web')
+    bo'yicha alerts.py yozadi. data — ko'rsatish uchun nusxa (muallif, kanal, matn boshi, task...), join shart emas."""
+    __tablename__ = "alerts"
+    id = Column(BigId, primary_key=True, autoincrement=True)
+    member_id = Column(Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
+    kind = Column(String(16), nullable=False)            # message | event
+    rule = Column(String(20), nullable=False)            # notify.RULES kaliti (mention, reply, tasks, ...)
+    channel_id = Column(Integer)
+    message_id = Column(BigInteger)
+    event_id = Column(BigInteger)
+    data = Column(JSON, default=dict)
+    read_at = Column(DateTime)
+    created_at = Column(DateTime, default=now, nullable=False)
+    __table_args__ = (Index("ix_alert_member", "member_id", "id"),
+                      Index("ix_alert_unread", "member_id", "read_at"))
 
 
 class Event(Base):
