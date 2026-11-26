@@ -577,6 +577,13 @@ def run(t_ali, t_front, t_api):
     got = asyncio.run(ws_test())
     check("message" in got, "WS xabar yetkazdi", got)
 
+    print("\n[10a] sidebar: pin va tartib")
+    check(ali.get("/api/me/sidebar").json() == {"pinned": [], "order": []}, "sidebar default bo'sh")
+    sb = ali.put("/api/me/sidebar", json={"pinned": [3, 3, 1], "order": [2, 1, 2]}).json()
+    check(sb == {"pinned": [3, 1], "order": [2, 1]}, "sidebar saqlandi, takrorlar olib tashlandi", sb)
+    check(ali.get("/api/me/sidebar").json() == sb, "sidebar qayta o'qildi")
+    check(front.put("/api/me/sidebar", json={"pinned": []}).status_code == 403, "agentda sidebar yo'q")
+
     print("\n[10] bildirishnoma qoidalari va Telegram")
     st = ali.get("/api/me/notify").json()
     check(st["rules"]["preset"] == "balanced" and st["rules"]["tg"]["mention"] and not st["rules"]["web"]["humans"],

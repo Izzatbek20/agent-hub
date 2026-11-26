@@ -18,6 +18,20 @@ function write(key: string, v: string) {
 export const prefs = {
   theme: (): "light" | "dark" | "system" => (read(THEME) as "light" | "dark") || "system",
   setTheme: (v: "light" | "dark" | "system") => write(THEME, v),
+  // sidebar: yig'ilgan bo'limlar va qo'lda ochilgan/yopilgan projectlar (sahifa yangilansa ham qoladi)
+  sidebarFold: (): { sections: Record<string, boolean>; projects: Record<string, boolean> } => {
+    try {
+      const v = JSON.parse(read("agenthub.sidebarFold") || "{}")
+      return { sections: v.sections || {}, projects: v.projects || {} }
+    } catch {
+      return { sections: {}, projects: {} }
+    }
+  },
+  setSidebarFold: (v: { sections: Record<string, boolean>; projects: Record<string, boolean> }) =>
+    write("agenthub.sidebarFold", JSON.stringify(v)),
+  // o'ng panel keng ekranda ochiqmi (default: ochiq)
+  panelOpen: (): boolean => read("agenthub.panel") !== "0",
+  setPanelOpen: (v: boolean) => write("agenthub.panel", v ? "1" : "0"),
 }
 
 export function applyTheme(t = prefs.theme()) {

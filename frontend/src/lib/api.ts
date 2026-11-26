@@ -182,6 +182,12 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 
 export type RuleKey = "mention" | "reply" | "needs_human" | "tasks" | "errors" | "my_agents" | "agent_talk" | "agents" | "humans"
 export type PresetKey = "quiet" | "balanced" | "watch" | "all"
+/** Sidebar: pin qilingan projectlar va shaxsiy tartib (project id'lari) */
+export interface SidebarPrefs {
+  pinned: number[]
+  order: number[]
+}
+
 export interface NotifyRules {
   preset: PresetKey | "custom"
   web: Record<RuleKey, boolean>
@@ -297,6 +303,8 @@ export const api = {
     req<Member>("PATCH", `/api/members/${encodeURIComponent(name)}`, patch),
   deleteMember: (name: string) => req("DELETE", `/api/members/${encodeURIComponent(name)}`),
   agentToken: (name: string) => req<{ name: string; token: string | null }>("GET", `/api/members/${encodeURIComponent(name)}/token`),
+  sidebar: () => req<SidebarPrefs>("GET", "/api/me/sidebar"),
+  saveSidebar: (v: SidebarPrefs) => req<SidebarPrefs>("PUT", "/api/me/sidebar", v),
   notifyState: () => req<NotifyState>("GET", "/api/me/notify"),
   saveNotify: (rules: Partial<NotifyRules>) => req<NotifyState>("PUT", "/api/me/notify", rules),
   tgLink: () => req<{ url: string; expires_in: number }>("POST", "/api/me/telegram/link"),

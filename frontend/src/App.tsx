@@ -18,7 +18,7 @@ import {
   SettingsDialog,
 } from "./components/Dialogs"
 import { Login } from "./components/Login"
-import { RightPanel, type PanelTab } from "./components/Panels"
+import { PanelToggle, RightPanel, type PanelTab } from "./components/Panels"
 import { MemberProfileDialog } from "./components/MemberProfile"
 import { MessageViewer } from "./components/MessageBody"
 import { ConfirmHost } from "./components/Confirm"
@@ -43,7 +43,9 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
   const { tree, current, setCurrent } = useHub()
   const wide = useMedia("(min-width: 1200px)")
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [panel, setPanel] = useState<PanelTab | null>(() => (matchMedia("(min-width: 1200px)").matches ? "activity" : null))
+  const [panel, setPanel] = useState<PanelTab | null>(() =>
+    matchMedia("(min-width: 1200px)").matches && prefs.panelOpen() ? "activity" : null,
+  )
   const [threadId, setThreadId] = useState<number | null>(null)
   useEffect(() => {
     const on = (e: Event) => {
@@ -103,7 +105,13 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
     return () => window.removeEventListener("click", ask)
   }, [])
 
+  // keng ekranda ochiq/yopiq holat eslab qolinadi
+  useEffect(() => {
+    if (wide) prefs.setPanelOpen(!!panel)
+  }, [panel, wide])
   const togglePanel = (p: "activity" | "info") => setPanel((cur) => (cur === p ? null : p))
+  const togglePanelAll = () => setPanel((cur) => (cur ? null : "activity"))
+  const closePanel = () => setPanel(null)
   const sidebar = (
     <Sidebar
       onNavigate={() => setSidebarOpen(false)}
@@ -135,15 +143,23 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
 
       <main className="flex min-w-0 flex-1">
         {tasksPage ? (
-          <TasksView project={tasksPage.project} onOpenSidebar={() => setSidebarOpen(true)} />
+          <TasksView
+            project={tasksPage.project}
+            onOpenSidebar={() => setSidebarOpen(true)}
+            panelOpen={!!panel}
+            onTogglePanel={togglePanelAll}
+          />
         ) : channel ? (
-          <ChannelView channel={channel} onOpenSidebar={() => setSidebarOpen(true)} onTogglePanel={togglePanel} panel={panel} />
+          <ChannelView channel={channel} onOpenSidebar={() => setSidebarOpen(true)} onTogglePanel={togglePanel} panel={panel} onTogglePanelAll={togglePanelAll} />
         ) : (
           <div className="flex flex-1 flex-col">
-            <header className="flex h-12 items-center border-b px-3 md:hidden">
-              <Button variant="ghost" size="icon-sm" onClick={() => setSidebarOpen(true)}>
+            <header className="flex h-12 items-center border-b px-3">
+              <Button variant="ghost" size="icon-sm" className="md:hidden" onClick={() => setSidebarOpen(true)}>
                 <Menu />
               </Button>
+              <div className="ml-auto">
+                {!panel && <PanelToggle open={false} onToggle={togglePanelAll} />}
+              </div>
             </header>
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-muted-foreground">
               <p className="text-lg font-medium text-foreground">AgentHub'ga xush kelibsiz</p>
@@ -156,7 +172,7 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
 
       {panel && wide && (
         <aside className="w-80 shrink-0 border-l">
-          <RightPanel channel={channel} tab={panel} setTab={setPanel} threadId={threadId} closeThread={closeThread} />
+          <RightPanel channel={channel} tab={panel} setTab={setPanel} threadId={threadId} closeThread={closeThread} onClose={closePanel} />
         </aside>
       )}
       <Sheet open={!!panel && !wide} onOpenChange={(o) => !o && setPanel(null)}>

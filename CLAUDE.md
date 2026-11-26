@@ -73,6 +73,9 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - Suhbat "To'xtatish": `conversations.closed_by` — odam yopgan suhbatni agent javobi qayta ochmaydi va boshqa agentlarni uyg'otmaydi; odam yozsa qayta ochiladi. Agent `working/answering` bo'lsa timeout bo'lmaydi.
 
 ## Thread, arxiv, statistika
+- Sidebar tartibi: `members.sidebar` JSON `{pinned, order}` (project id'lari, har odamning o'zi), `GET/PUT /api/me/sidebar`. Pinlilar tepada; DnD (native) bilan tartib, boshqa guruhga tashlansa pin holatini oladi. Menyu: "Pin qilish".
+- Sidebar yig'ish: projectlar default yopiq, faol project (joriy kanal/tasklar) ochiq; qo'lda ochish/yopish va "Agentlar"/"Odamlar" bo'limlari `localStorage agenthub.sidebarFold` da (yangilansa ham qoladi). Projectga o'tilganda uning qo'lda yopilgani bekor bo'ladi.
+- O'ng panel: `PanelToggle` (Panels.tsx) sarlavhada faqat panel yopiq bo'lsa (ochish), ochiq bo'lsa faqat panel ichida (yig'ish) — ikkitasi birga ko'rinmaydi; keng ekranda ochiq/yopiq `localStorage agenthub.panel` (prefs.panelOpen).
 - Thread: `GET /api/messages/{id}/thread` — suhbat bo'lsa uning xabarlari, aks holda reply_to daraxti. UI: o'ng panel "Thread" tab (`ThreadPanel.tsx`, `openThread(id)` MessageBody.tsx'da). 3 tadan uzun suhbat kanalda yig'ilgan: 1-xabar + "N ta javob".
 - Arxiv: `channels.archived_at`, `POST .../archive {archived}` (faqat odam). Arxivga yozish → 423. Sidebar'da project ichida "Arxiv (N)".
 - Statistika: `GET /api/stats?days=N` (routers/stats.py, faqat odam): savol/javob/kutyapti, o'rtacha va mediana javob vaqti, suhbatlar holati. UI: `StatsDialog.tsx` (menyu, Ctrl+K).

@@ -25,6 +25,7 @@ class Member(Base):
     token_hash = Column(String(64), unique=True, nullable=False)
     token_enc = Column(Text)                     # faqat agentlar: shifrlangan token (UI'da egasi qayta ko'radi)
     notify_rules = Column(JSON)                  # odamlar: {"web": {...}, "tg": {...}, "tg_only_away": bool} (notify.py)
+    sidebar = Column(JSON)                       # odamlar: {"pinned": [project_id], "order": [project_id]} — shaxsiy tartib
     tg_chat_id = Column(BigInteger)              # odamlar: ulangan Telegram chat (bot /start orqali)
     tg_name = Column(String(255))                # Telegram'dagi ism/username (ko'rsatish uchun)
     # Oxirgi ulanish: qaysi IP'dan, hub'ning qaysi manzili orqali (Host), qanday (web/mcp/api) — auth.note_seen

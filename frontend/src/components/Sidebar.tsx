@@ -10,11 +10,12 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { api, auth, type ChannelRef, type Member } from "@/lib/api"
+import { api, auth, type ChannelRef, type Member, type SidebarPrefs } from "@/lib/api"
 import { useHub } from "@/lib/hub"
+import { prefs } from "@/lib/prefs"
 import { cn } from "@/lib/utils"
-import { Archive, ArchiveRestore, AtSign, CheckCheck, Copy, Eraser, FolderPen, Pencil, Trash2, Bell, ChartColumn, ChevronRight, IdCard, KeyRound, ShieldCheck, User, Hash, LayoutList, ListTodo, LogOut, Moon, Plus, Search, Sun, UserPlus, Wifi, WifiOff } from "lucide-react"
-import { useMemo, useState } from "react"
+import { Archive, ArchiveRestore, AtSign, CheckCheck, Copy, Eraser, FolderPen, Pencil, Trash2, Bell, ChartColumn, ChevronRight, IdCard, KeyRound, ShieldCheck, User, Hash, LayoutList, ListTodo, LogOut, Pin, PinOff, Moon, Plus, Search, Sun, UserPlus, Wifi, WifiOff } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
 import { MemberHover, PresenceDot, openProfile } from "./member"
 import { clearChannel, deleteChannel, deleteProject, editChannel, editProject, toggleArchive } from "./ChannelSettings"
 import { insertToComposer, RightMenu, type MenuAct } from "./RightMenu"
@@ -66,7 +67,57 @@ export function Sidebar({
     { label: `@${m.name} deb yozish`, icon: <AtSign />, run: () => insertToComposer(`@${m.name} `), hidden: m.name === me.name || !current },
     { label: "Nomni nusxalash", icon: <Copy />, run: () => copyText(m.name) },
   ]
-  const [closed, setClosed] = useState<Record<string, boolean>>({})
+  // projectlar default yopiq, faol (joriy kanal/tasklar) project ochiq; qo'lda ochish/yopish localStorage'da saqlanadi.
+  // Boshqa projectga o'tilganda o'sha project ochiladi (qo'lda yopilgan bo'lsa ham).
+  const activeProject = current?.endsWith("/~tasks") ? current.slice(0, -"/~tasks".length) : current?.split("/")[0] ?? null
+  const [fold, setFold] = useState(prefs.sidebarFold)
+  useEffect(() => prefs.setSidebarFold(fold), [fold])
+  useEffect(() => {
+    if (activeProject)
+      setFold((f) => {
+        if (!(activeProject in f.projects)) return f
+        const { [activeProject]: _, ...projects } = f.projects
+        return { ...f, projects }
+      })
+  }, [activeProject])
+  const toggled = fold.projects
+  const setProjectOpen = (slug: string, o: boolean) =>
+    setFold((f) => ({ ...f, projects: { ...f.projects, [slug]: o } }))
+  const secOpen = (k: string) => !fold.sections[k]
+  const toggleSec = (k: string) => setFold((f) => ({ ...f, sections: { ...f.sections, [k]: !f.sections[k] } }))
+  // pin + drag-and-drop tartib (har kimning o'zi uchun, serverda saqlanadi)
+  const [sb, setSb] = useState<SidebarPrefs>({ pinned: [], order: [] })
+  useEffect(() => {
+    api.sidebar().then(setSb).catch(() => {})
+  }, [])
+  const saveSb = (next: SidebarPrefs) => {
+    setSb(next)
+    api.saveSidebar(next).catch((e) => toast.error(e.message || "Saqlanmadi"))
+  }
+  const projects = useMemo(() => {
+    const pos = new Map(sb.order.map((id, i) => [id, i]))
+    const pinned = new Set(sb.pinned)
+    const idx = (id: number, i: number) => pos.get(id) ?? sb.order.length + i
+    return tree
+      .map((p, i) => ({ p, i }))
+      .sort((a, b) => Number(pinned.has(b.p.id)) - Number(pinned.has(a.p.id)) || idx(a.p.id, a.i) - idx(b.p.id, b.i))
+      .map((x) => x.p)
+  }, [tree, sb])
+  const togglePin = (id: number) => {
+    const pinned = sb.pinned.includes(id) ? sb.pinned.filter((x) => x !== id) : [...sb.pinned, id]
+    saveSb({ pinned, order: projects.map((p) => p.id) })
+  }
+  const [drag, setDrag] = useState<number | null>(null)
+  const [over, setOver] = useState<{ id: number; after: boolean } | null>(null)
+  const dropOn = (targetId: number, after: boolean) => {
+    if (drag == null || drag === targetId) return
+    const ids = projects.map((p) => p.id).filter((x) => x !== drag)
+    ids.splice(ids.indexOf(targetId) + (after ? 1 : 0), 0, drag)
+    // boshqa guruhga (pinli/pinsiz) tashlansa — o'sha guruh holatini oladi
+    const targetPinned = sb.pinned.includes(targetId)
+    const pinned = targetPinned ? [...new Set([...sb.pinned, drag])] : sb.pinned.filter((x) => x !== drag)
+    saveSb({ pinned, order: ids })
+  }
   const people = useMemo(() => {
     const list = Object.values(members)
     const order = { working: 0, idle: 1, offline: 2 }
@@ -125,14 +176,16 @@ export function Sidebar({
             </Button>
           </div>
           {tree.length === 0 && <p className="px-2 py-1 text-sm text-muted-foreground">Hali project yo'q</p>}
-          {tree.map((p) => {
+          {projects.map((p) => {
             const unread = p.channels.reduce((s, c) => s + c.unread, 0)
-            const isOpen = !closed[p.slug]
+            const pinned = sb.pinned.includes(p.id)
+            const isOpen = toggled[p.slug] ?? p.slug === activeProject
             return (
-              <Collapsible key={p.id} open={isOpen} onOpenChange={(o) => setClosed((c) => ({ ...c, [p.slug]: !o }))}>
+              <Collapsible key={p.id} open={isOpen} onOpenChange={(o) => setProjectOpen(p.slug, o)}>
                 <RightMenu
                   acts={[
-                    { label: "Yangi kanal", icon: <Plus />, run: () => onNewChannel(p.slug) },
+                    { label: pinned ? "Pindan olish" : "Pin qilish (tepada turadi)", icon: pinned ? <PinOff /> : <Pin />, run: () => togglePin(p.id) },
+                    { label: "Yangi kanal", icon: <Plus />, run: () => onNewChannel(p.slug), sep: true },
                     { label: "Tasklar", icon: <ListTodo />, run: () => open(`${p.slug}/~tasks`), hidden: p.slug === "dm" },
                     { label: "Projectni tahrirlash", icon: <FolderPen />, run: () => editProject(p) },
                     {
@@ -145,12 +198,45 @@ export function Sidebar({
                     { label: "Projectni o'chirish", icon: <Trash2 />, run: () => deleteProject(p), danger: true, sep: true, hidden: p.slug === "dm" },
                   ]}
                 >
-                <div className="group flex items-center">
+                <div
+                  className={cn(
+                    "group relative flex items-center",
+                    drag === p.id && "opacity-40",
+                    over?.id === p.id && drag !== p.id && (over.after ? "after:absolute after:inset-x-1 after:-bottom-px after:h-0.5 after:rounded after:bg-primary" : "before:absolute before:inset-x-1 before:-top-px before:h-0.5 before:rounded before:bg-primary"),
+                  )}
+                  draggable
+                  onDragStart={(e) => {
+                    setDrag(p.id)
+                    e.dataTransfer.effectAllowed = "move"
+                    e.dataTransfer.setData("text/x-agenthub-project", String(p.id))
+                  }}
+                  onDragEnd={() => {
+                    setDrag(null)
+                    setOver(null)
+                  }}
+                  onDragOver={(e) => {
+                    if (drag == null) return
+                    e.preventDefault()
+                    const r = e.currentTarget.getBoundingClientRect()
+                    const after = e.clientY > r.top + r.height / 2
+                    if (over?.id !== p.id || over.after !== after) setOver({ id: p.id, after })
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver((o) => (o?.id === p.id ? null : o))
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    if (over) dropOn(p.id, over.after)
+                    setDrag(null)
+                    setOver(null)
+                  }}
+                >
                   <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 text-sm font-medium hover:bg-sidebar-accent">
                     <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", isOpen && "rotate-90")} />
                     <span className="truncate" title={p.about ?? undefined}>
                       {p.name}
                     </span>
+                    {pinned && <Pin className="size-3 shrink-0 text-muted-foreground" aria-label="Pin qilingan" />}
                     {!isOpen && unread > 0 && (
                       <Badge variant="secondary" className="ml-auto h-4 px-1.5 text-[10px]">
                         {unread}
@@ -263,35 +349,56 @@ export function Sidebar({
             )
           })}
 
-          <div className="flex items-center px-2 pt-4 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            Agentlar
-            <Button variant="ghost" size="icon-xs" className="ml-auto" onClick={onAddMember} aria-label="Agent qo'shish">
+          <div className="flex items-center pt-3">
+            <button
+              onClick={() => toggleSec("agents")}
+              className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase hover:bg-sidebar-accent"
+            >
+              <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", secOpen("agents") && "rotate-90")} />
+              Agentlar
+              <span className="ml-auto font-normal normal-case">
+                {people.agents.filter((m) => m.state !== "offline").length}/{people.agents.length}
+              </span>
+            </button>
+            <Button variant="ghost" size="icon-xs" onClick={onAddMember} aria-label="Agent qo'shish">
               <UserPlus />
             </Button>
           </div>
-          {people.agents.map((m) => (
-            <RightMenu key={m.id} acts={memberActs(m)}>
-            <MemberHover name={m.name}>
-              <div className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-sidebar-accent" onClick={() => openProfile(m.name)}>
-                <PresenceDot state={m.state} />
-                <span className={cn("truncate", m.state === "offline" && "text-muted-foreground")}>{m.name}</span>
-              </div>
-            </MemberHover>
-            </RightMenu>
-          ))}
-          {people.agents.length === 0 && <p className="px-2 text-sm text-muted-foreground">Agent yo'q</p>}
-          <div className="px-2 pt-4 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Odamlar</div>
-          {people.humans.map((m) => (
-            <RightMenu key={m.id} acts={memberActs(m)}>
-            <MemberHover name={m.name}>
-              <div className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-sidebar-accent" onClick={() => openProfile(m.name)}>
-                <User className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate">{m.name}</span>
-                {m.name === me.name && <span className="text-xs text-muted-foreground">(siz)</span>}
-              </div>
-            </MemberHover>
-            </RightMenu>
-          ))}
+          {secOpen("agents") && (
+            <>
+              {people.agents.map((m) => (
+                <RightMenu key={m.id} acts={memberActs(m)}>
+                <MemberHover name={m.name}>
+                  <div className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-sidebar-accent" onClick={() => openProfile(m.name)}>
+                    <PresenceDot state={m.state} />
+                    <span className={cn("truncate", m.state === "offline" && "text-muted-foreground")}>{m.name}</span>
+                  </div>
+                </MemberHover>
+                </RightMenu>
+              ))}
+              {people.agents.length === 0 && <p className="px-2 text-sm text-muted-foreground">Agent yo'q</p>}
+            </>
+          )}
+          <button
+            onClick={() => toggleSec("humans")}
+            className="mt-3 flex w-full items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase hover:bg-sidebar-accent"
+          >
+            <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", secOpen("humans") && "rotate-90")} />
+            Odamlar
+            <span className="ml-auto pr-1 font-normal normal-case">{people.humans.length}</span>
+          </button>
+          {secOpen("humans") &&
+            people.humans.map((m) => (
+              <RightMenu key={m.id} acts={memberActs(m)}>
+              <MemberHover name={m.name}>
+                <div className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-sidebar-accent" onClick={() => openProfile(m.name)}>
+                  <User className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{m.name}</span>
+                  {m.name === me.name && <span className="text-xs text-muted-foreground">(siz)</span>}
+                </div>
+              </MemberHover>
+              </RightMenu>
+            ))}
         </div>
       </ScrollArea>
 

@@ -10,6 +10,7 @@ import { STATUS_UZ } from "@/lib/events"
 import { ago } from "@/lib/format"
 import { useHub } from "@/lib/hub"
 import { cn } from "@/lib/utils"
+import { PanelToggle } from "./Panels"
 import { AlignLeft, CalendarClock, FolderKanban, Hash, Kanban, LayoutList, List, ListTodo, Menu, PenLine, Plus, Search, X } from "lucide-react"
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -167,7 +168,17 @@ function QuickAdd({ needProject, onAdd, onClose }: { needProject: boolean; onAdd
 
 type Col = { key: string; label: React.ReactNode; tasks: Task[]; accent?: string }
 
-export function TasksView({ project, onOpenSidebar }: { project: string | null; onOpenSidebar: () => void }) {
+export function TasksView({
+  project,
+  onOpenSidebar,
+  panelOpen,
+  onTogglePanel,
+}: {
+  project: string | null
+  onOpenSidebar: () => void
+  panelOpen: boolean
+  onTogglePanel: () => void
+}) {
   const { tree, me, members } = useHub()
   const global = project === null
   const [tasks, setTasks] = useState<Task[] | null>(null)
@@ -343,6 +354,7 @@ export function TasksView({ project, onOpenSidebar }: { project: string | null; 
         <Button size="sm" className="ml-auto" onClick={() => openTaskDialog({ project: project ?? (proj || undefined) })}>
           <Plus /> <span className="hidden sm:inline">Yangi task</span>
         </Button>
+        {!panelOpen && <PanelToggle open={false} onToggle={onTogglePanel} />}
       </header>
 
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">

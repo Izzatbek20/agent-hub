@@ -1,5 +1,5 @@
 """Bildirishnoma sozlamalari va Telegram (ulash, admin: bot tokeni)."""
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -20,6 +20,31 @@ class RulesIn(BaseModel):
     web: Optional[Dict[str, bool]] = None
     tg: Optional[Dict[str, bool]] = None
     tg_only_away: Optional[bool] = True
+
+
+class SidebarIn(BaseModel):
+    pinned: List[int] = Field(default_factory=list, max_items=500)
+    order: List[int] = Field(default_factory=list, max_items=500)
+
+
+def _sidebar(m: Member) -> dict:
+    s = m.sidebar if isinstance(m.sidebar, dict) else {}
+    return {"pinned": list(s.get("pinned") or []), "order": list(s.get("order") or [])}
+
+
+@router.get("/me/sidebar")
+def get_sidebar(me: Member = Depends(require_human)):
+    """Sidebar'dagi projectlar: pin qilinganlar va shaxsiy tartib (project id'lari)."""
+    return _sidebar(me)
+
+
+@router.put("/me/sidebar")
+def put_sidebar(body: SidebarIn, me: Member = Depends(require_human), db: Session = Depends(get_db)):
+    m = db.get(Member, me.id)
+    uniq = lambda xs: list(dict.fromkeys(int(x) for x in xs))  # noqa: E731
+    m.sidebar = {"pinned": uniq(body.pinned), "order": uniq(body.order)}
+    db.commit()
+    return _sidebar(m)
 
 
 class TokenIn(BaseModel):

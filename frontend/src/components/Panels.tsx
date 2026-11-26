@@ -6,12 +6,13 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { api, type ChannelInfo, type ChannelRef } from "@/lib/api"
 import { eventText } from "@/lib/events"
 import { ago, hhmm } from "@/lib/format"
 import { useHub } from "@/lib/hub"
 import { cn } from "@/lib/utils"
-import { Bell, Bot, ExternalLink, OctagonX, Pencil, Pin, User, X } from "lucide-react"
+import { Bell, Bot, ExternalLink, OctagonX, PanelRightClose, PanelRightOpen, Pencil, Pin, User, X } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { ChannelSettings } from "./ChannelSettings"
@@ -294,18 +295,34 @@ export function ChannelInfoPanel({ channel }: { channel: ChannelRef }) {
 
 export type PanelTab = "activity" | "info" | "thread"
 
+/** O'ng panelni yig'ish/ochish tugmasi — har qanday sahifa sarlavhasiga qo'yiladi. */
+export function PanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<Button variant="ghost" size="icon-sm" onClick={onToggle} aria-label={open ? "Panelni yopish" : "Panelni ochish"} />}
+      >
+        {open ? <PanelRightClose /> : <PanelRightOpen />}
+      </TooltipTrigger>
+      <TooltipContent>{open ? "O'ng panelni yig'ish" : "O'ng panelni ochish"}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 export function RightPanel({
   channel,
   tab,
   setTab,
   threadId,
   closeThread,
+  onClose,
 }: {
   channel: ChannelRef | null
   tab: string
   setTab: (t: PanelTab) => void
   threadId: number | null
   closeThread: () => void
+  onClose?: () => void
 }) {
   return (
     <Tabs value={tab} onValueChange={(v) => setTab(v as PanelTab)} className="flex h-full flex-col gap-0">
@@ -317,6 +334,11 @@ export function RightPanel({
           </TabsTrigger>
           {threadId && <TabsTrigger value="thread">Thread</TabsTrigger>}
         </TabsList>
+        {onClose && (
+          <div className="ml-auto">
+            <PanelToggle open onToggle={onClose} />
+          </div>
+        )}
       </div>
       <TabsContent value="thread" className="min-h-0 flex-1">
         {threadId && <ThreadPanel msgId={threadId} channel={channel} onClose={closeThread} />}

@@ -8,17 +8,20 @@ import { toast } from "sonner"
 import { Composer } from "./Composer"
 import { confirmAction } from "./Confirm"
 import { MessageList } from "./MessageList"
+import { PanelToggle } from "./Panels"
 
 export function ChannelView({
   channel,
   onOpenSidebar,
   onTogglePanel,
   panel,
+  onTogglePanelAll,
 }: {
   channel: ChannelRef
   onOpenSidebar: () => void
   onTogglePanel: (p: "activity" | "info") => void
   panel: string | null
+  onTogglePanelAll: () => void
 }) {
   const { loadChannel, loadOlder, messages, markRead } = useHub()
   const [replyTo, setReplyTo] = useState<Message | null>(null)
@@ -112,6 +115,7 @@ export function ChannelView({
           </TooltipTrigger>
           <TooltipContent>Faollik va ochiq suhbatlar</TooltipContent>
         </Tooltip>
+        {!panel && <PanelToggle open={false} onToggle={onTogglePanelAll} />}
       </header>
       {selection && (
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-destructive/5 px-3 py-1.5 text-sm">
