@@ -235,10 +235,18 @@ async def mcp_post(request: Request):
             _, name, args = res
             if me.kind == "agent":
                 hub.touch(me, "idle" if name == "wait" else "working")
+            t0 = time.monotonic()
             try:
-                res = finish(tool_result(await run_tool(me, name, args)), msg)
+                out, ok = await run_tool(me, name, args), True
             except ToolError as e:
-                res = finish(tool_result(str(e), True), msg)
+                out, ok = str(e), False
+            res = finish(tool_result(out, not ok), msg)
+            if me.kind == "agent":   # faollik jurnali (fonda; javobni kechiktirmaydi)
+                from activity import safe_record_tool
+                asyncio.get_running_loop().run_in_executor(None, lambda: safe_record_tool(
+                    me, tool=name, args=args, out=out if ok else "", ms=round((time.monotonic() - t0) * 1000), ok=ok,
+                    error=None if ok else out, transport="http",
+                    client=(request.headers.get("user-agent") or "")[:40], chars_out=len(out)))
         return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": res})
     except RpcError as e:
         # 2026: HTTP status semantik; 2025: versiya xatosi 400, qolgani JSON-RPC xatosi (200)

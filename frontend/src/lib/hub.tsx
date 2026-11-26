@@ -50,7 +50,7 @@ export function useHub() {
 
 function readHash(): string | null {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, "")).split("?")[0]
-  return h.includes("/") || h === "~tasks" ? h : null    // "~tasks" — barcha projectlar tasklari
+  return h.includes("/") || h === "~tasks" || h === "~activity" ? h : null    // "~tasks" — barcha tasklar, "~activity" — agent faolligi
 }
 
 export function HubProvider({ me, children }: { me: Member; children: ReactNode }) {
@@ -215,6 +215,8 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
           return !p.deleted && ["todo", "doing", "review"].includes(t.status) ? [...rest, t] : rest
         })
         window.dispatchEvent(new CustomEvent("ah:task", { detail: p }))
+      } else if (p.t === "activity") {
+        window.dispatchEvent(new CustomEvent("ah:activity", { detail: p }))
       } else if (p.t === "conv") {
         setConvs((c) => ({ ...c, [p.conv.id]: p.conv }))
       } else if (p.t === "presence") {

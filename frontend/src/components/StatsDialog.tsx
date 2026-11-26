@@ -3,7 +3,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { api, type Stats } from "@/lib/api"
 import { ago } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { RefreshCw } from "lucide-react"
+import { RefreshCw, Zap } from "lucide-react"
+import { openActivity } from "@/lib/activity"
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 import { openProfile, PresenceDot } from "./member"
@@ -66,7 +67,18 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               {l}
             </Button>
           ))}
-          <Button size="icon-sm" variant="ghost" className="ml-auto" onClick={load} disabled={busy} aria-label="Yangilash">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto"
+            onClick={() => {
+              onOpenChange(false)
+              openActivity()
+            }}
+          >
+            <Zap /> Token va tool'lar
+          </Button>
+          <Button size="icon-sm" variant="ghost" onClick={load} disabled={busy} aria-label="Yangilash">
             <RefreshCw className={cn(busy && "animate-spin")} />
           </Button>
         </div>

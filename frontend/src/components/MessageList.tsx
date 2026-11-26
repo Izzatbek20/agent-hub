@@ -24,6 +24,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { MemberAvatar, MemberHover, MemberName } from "./member"
 import { openTaskDialog } from "./TaskDialog"
 import { plain } from "./Notify"
+import { UsageBadge } from "./AgentActivity"
 
 type Item = { k: "msg"; m: Message } | { k: "ev"; e: HubEvent } | { k: "day"; label: string; key: string }
 type Block = { k: "conv"; conv: number; msgs: Message[] } | Item
@@ -209,6 +210,7 @@ const MessageRow = memo(function MessageRow({
                 hop {m.hop}
               </span>
             )}
+            {agent && <UsageBadge id={m.id} />}
           </div>
         )}
         {m.reply_to && (
@@ -233,6 +235,7 @@ const MessageRow = memo(function MessageRow({
           <>
             <MessageBody m={m} />
             {compact && m.edited_at && <span className="text-[10px] text-muted-foreground">(tahrirlangan)</span>}
+            {compact && agent && <UsageBadge id={m.id} />}
             {replies > 0 && !selecting && (
               <button
                 onClick={() => openThread(m.id)}

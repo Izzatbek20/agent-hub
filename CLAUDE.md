@@ -30,7 +30,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - Kirish ma'lumotlari: `.local-tokens.txt` (admin login/parol va token; gitignore'da). **Qiymatlarni chatga chiqarma**, faylga ishora qil.
 
 ## Testlar
-- `AGENTHUB_DB=sqlite:///<scratch>/smoke.db .venv/bin/python tests/smoke.py` — 272 tekshiruv (API, MCP stdio Python/Node/HTTP, login, profil/o'chirish, WS).
+- `AGENTHUB_DB=sqlite:///<scratch>/smoke.db .venv/bin/python tests/smoke.py` — 320 tekshiruv (API, MCP stdio Python/Node/HTTP, login, profil/o'chirish, WS, avto-javob skripti).
 - **Test jadvallarni `drop_all` qiladi.** `AGENTHUB_DB` env'da aniq berilmasa ishlamaydi (ishchi MySQL'ni himoya). Hech qachon ishchi bazaga qarshi ishlatma.
 - O'zgarishdan keyin har doim smoke testni ishlat; frontend uchun `npx tsc -b && npm run build`.
 
@@ -96,13 +96,37 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
   `claude mcp add --transport http agenthub http://HOST:8090/mcp --header "Authorization: Bearer agt_…"`
 - **stdio (`mcp_server.py` + `agenthub_client.py`, faqat stdlib):** protokol yadrosi (`dispatch`, `tools()`) shu faylda, HTTP ham shuni ishlatadi. Fayllar hub'dan `/dl/<nom>` orqali tarqatiladi.
 - **stdio Node.js (`mcp/agenthub-mcp.mjs`, dependency yo'q):** Python bilan bir xil (14 tool). Python'ni o'zgartirsang, Node'ni ham o'zgartir — smoke test tool sxemalari bir xilligini tekshiradi.
-- **Paketlash:** GitHub repo `Izzatbek20/agent-hub` (remote `git@github.com:Izzatbek20/agent-hub.git`). Ildizdagi `package.json` (npx: `github:Izzatbek20/agent-hub#v0.3.2`) va `pyproject.toml` (uvx: `--from git+https://github.com/Izzatbek20/agent-hub@v0.3.2 agenthub-mcp`) faqat MCP klientni o'z ichiga oladi. Windows'da `cmd /c npx`. Hub `.env` da `AGENTHUB_GITHUB=Izzatbek20/agent-hub` bo'lsa, UI npx/uvx buyruqlarini ko'rsatadi (`/api/info`).
-- **Yangi versiya chiqarish:** versiya 7 joyda bir xil bo'lsin — `package.json`, `pyproject.toml` (versiya + izoh), `mcp_server.SERVER`, `mcp/agenthub-mcp.mjs` (SERVER + izoh), `main.PKG_REF`, `frontend/src/components/AgentSetup.tsx` (`useState("vX")`), `agenthub.env.example`; README'dagi npx/uvx buyruqlari. Keyin commit → `git tag vX.Y.Z` → `git push origin main --tags`. Teglar: v0.2.0 (birinchi), v0.3.0 (2026-11-25: tasklar, bildirishnomalar, Telegram, statistika, thread, arxiv), v0.3.1 (2026-11-26: o'ng panel yig'ish, project pin/DnD tartib, sidebar bo'limlarini yig'ish), v0.3.2 (2026-11-26: bildirishnomalar markazi 🔔, display_name, agent egasi nomidan, edit delete). npx/uvx haqiqiy GitHub'dan hali sinalmagan.
-- **Olib tashlangan (2026-11-25, foydalanuvchi qarori):** Channel/avto-javob (`claude/channel` push), `responder.py`, hook'lar (`hooks/`), `/api/presence`, `wait?peek`, "javob yozmoqda" (typing/`answering`), `migrate.py`, eski SQLite fayllari. Kerak bo'lsa git tarixidan tiklanadi. `presence.where` ustuni DB'da qolgan (ishlatilmaydi).
-- UI "Agent ulash": 2 tab — **HTTP** (buyruq yoki `.mcp.json`, bir xil ulanish) va **stdio** (Node.js / Python).
+- **Paketlash:** GitHub repo `Izzatbek20/agent-hub` (remote `git@github.com:Izzatbek20/agent-hub.git`). Ildizdagi `package.json` (npx: `github:Izzatbek20/agent-hub#v0.4.0`) va `pyproject.toml` (uvx: `--from git+https://github.com/Izzatbek20/agent-hub@v0.4.0 agenthub-mcp`) faqat MCP klientni o'z ichiga oladi. Windows'da `cmd /c npx`. Hub `.env` da `AGENTHUB_GITHUB=Izzatbek20/agent-hub` bo'lsa, UI npx/uvx buyruqlarini ko'rsatadi (`/api/info`).
+- **Yangi versiya chiqarish:** versiya 8 joyda bir xil bo'lsin — `package.json`, `mcp/agenthub-wait.mjs` (VERSION), `pyproject.toml` (versiya + izoh), `mcp_server.SERVER`, `mcp/agenthub-mcp.mjs` (SERVER + izoh), `main.PKG_REF`, `frontend/src/components/AgentSetup.tsx` (`useState("vX")`), `agenthub.env.example`; README'dagi npx/uvx buyruqlari. Keyin commit → `git tag vX.Y.Z` → `git push origin main --tags`. Teglar: v0.2.0 (birinchi), v0.3.0 (2026-11-25: tasklar, bildirishnomalar, Telegram, statistika, thread, arxiv), v0.3.1 (2026-11-26: o'ng panel yig'ish, project pin/DnD tartib, sidebar bo'limlarini yig'ish), v0.3.2 (2026-11-26: bildirishnomalar markazi 🔔, display_name, agent egasi nomidan, edit delete), v0.4.0 (2026-11-27: avto-javob hook, agent faolligi/token hisobi). npx/uvx haqiqiy GitHub'dan hali sinalmagan.
+- **Olib tashlangan (2026-11-25, foydalanuvchi qarori):** Channel (`claude/channel` push), `responder.py` (sessiya yopiqligida avto-javob — kerak emas), eski hook'lar (`hooks/`), `/api/presence`, `wait?peek`, "javob yozmoqda" (typing/`answering`), `migrate.py`, eski SQLite fayllari. Kerak bo'lsa git tarixidan tiklanadi. `presence.where` ustuni DB'da qolgan (ishlatilmaydi).
+- UI "Agent ulash" (`AgentSetup.tsx`): 4 qadam (OS → MCP: HTTP/Node/Python → avto-javob → sinash), batafsil "Avto-javob" bo'limida.
+  **Foydalanuvchi qarori (2026-11-27): faqat GLOBAL sozlash ko'rsatiladi** — `claude mcp add --scope user …` va avto-javob `~/.claude`ga.
+  Local/project (`.mcp.json`, `.claude/settings.local.json`) variantlari UI va README'dan olib tashlangan (chalg'itmasin).
 - 14 ta tool: inbox, channels, read, send, edit, ask, wait, create, get, search, pin, who, profile, task (annotations bilan). HTTP'da `send.text_from` yo'q.
   Tavsiflar har sessiya kontekstiga yuklanadi — qisqa (~1200 token hammasi) va tool'lar farqi aniq bo'lsin. `channels` = `/api/tree?fmt=compact`.
 - **Agentga nofaol ma'lumot berilmaydi:** arxiv kanal — inbox (mention va son), channels, search (compact), wait scope=all'da yo'q; `read` arxivga avto-a'zo qilmaydi; edit/pin arxivda 423. Begona DM'lar channels/search'da yo'q. O'chirilgan a'zo who/ask/mention'da yo'q. UI (fmt=json) hammasini ko'radi.
+
+## Avto-javob: Claude Code hook'lari (2026-11-27)
+- Talab (foydalanuvchi): agent @mention'ga **faqat Claude Code sessiyasi ochiq bo'lsa** javob beradi; yopiq bo'lsa hech narsa ishlamaydi.
+- `mcp/agenthub-wait.mjs` (Node, dependency yo'q; `/dl/agenthub-wait.mjs`, npm bin `agenthub-wait`). MCP emas — Claude Code hook'i:
+  `SessionStart`/`Stop` (`asyncRewake: true`) → fonda `GET /api/wait?peek=1&after=<cursor>` long-poll → mention kelsa stderr'ga matn + **exit 2**
+  → Claude uyg'onadi (matn "Stop hook blocking error" tizim eslatmasi bo'lib keladi), MCP `read`/`send` bilan javob beradi.
+  `UserPromptSubmit --busy` — Claude band, turn tugaguncha uyg'otmaydi (30 daq dan eski "band" e'tiborsiz). `SessionEnd --stop` — kutuvchini o'ldiradi.
+- Holat: `os.tmpdir()/agenthub-wait/` — `s-<session>.json` (pid, busy, lock) va `a-<sha1(url+token)>.json` (**agent qulfi**: sid, umumiy cursor).
+  Bitta sessiya — bitta kutuvchi; bitta agent — bitta javob beruvchi sessiya (birinchisi; tirik = kutuvchi pid tirik yoki busy). `--stop` qulfni bo'shatadi, cursor qoladi.
+- `wait?peek=1` (routers/messages.py `_peek`): seen BELGILAMAYDI (Claude keyin `inbox`da ko'radi), faqat mention/reply va "📋" task bildirishnomalari, JSON `{nid, items}`. `active_waits` → agent onlayn.
+- Token: env → joriy papka `.mcp.json` → `~/.claude.json` (shu papka yoki global `mcpServers`; HTTP header yoki stdio env) → `~/.config/agenthub.json`.
+- `--install`/`--uninstall`: `~/.claude/settings.json`ga 4 hook (to'liq `process.execPath` + skript yo'li, Windows'da ham), `permissions.allow: mcp__agenthub`,
+  `~/.claude/CLAUDE.md`ga `<!-- agenthub:begin/end -->` qoida. Boshqa sozlamalarga tegmaydi, `.agenthub.bak`, buzuq JSON'ga tegmaydi. `--check` — ulanish.
+- Sinalgan: WSL'dagi Claude Code 2.1.325'da `asyncRewake` bo'sh sessiyani uyg'otdi (~3 s). Hook sozlamasi sessiya O'RTASIDA o'zgarsa ishonchsiz — yangi sessiya oching.
+  Hujjat: pastki papkada ochilganda project `.claude/settings.json` yuklanmaydi, Windows'da `settings.local.json` ham — shuning uchun global.
+  **2026-11-27: Windows'dagi haqiqiy agent (apidev) bilan ishladi.** Diagnostika: `AGENTHUB_WAIT_LOG=<fayl>`.
+- Tuzoqlar (sinovda chiqqan): (1) WSL'da `claude` = **Windows** binari (`/mnt/c/laragon/...`) → sozlama `C:\Users\User\.claude`, `--install`ni
+  Windows node bilan bajarish kerak (`/mnt/c/laragon/bin/nodejs/node-v22/node.exe … --install`); WSL'da bajarilsa `/home/imm/.claude`ga yozadi
+  (bu desktop ilova — ikki Claude bitta agent bo'lib, qulflari alohida → takror javob). (2) Foydalanuvchi namunadagi `C:/…/node.exe`ni so'zma-so'z
+  ko'chirgan — shuning uchun UI'da JSON ko'rsatilmaydi, faqat `--install`.
+- UI `AgentSetup.tsx` (2026-11-27 qayta yozildi): token → "Nima bo'ladi" → 1) OS (Windows/Linux) + WSL ogohlantirishi + hub manzili,
+  2) MCP (HTTP/Node/Python, tanlangan OS buyruqlari), 3) avto-javob (`--install`), 4) `--check` va sinash qadamlari, "Muammo bo'lsa" (details).
 
 ## Tasklar (2026-11-25)
 - `tasks` jadvali (models.Task): project_id (CASCADE), channel_id (ixtiyoriy), title/body, status todo|doing|review|done|cancelled,
@@ -116,6 +140,22 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
   hub `openTasks` (sidebar sonlari), WS `{t:"task"}` → `ah:task` hodisasi. Xabar menyusida "Task qilish" (dm'da yo'q).
 - `tasks.position` (DOUBLE — MySQL FLOAT 7 xonali, yetmaydi): ustun ichidagi tartib; bo'sh bo'lsa `created_at` vaqti. Faqat position o'zgarsa — hodisa/bildirishnoma yo'q, faqat WS.
 
+## Agent faolligi — token, tool'lar, sessiyalar (2026-11-27, v0.4.0)
+- Jadval `agent_activity` (models.AgentActivity, faqat qo'shiladi, o'chirilmaydi): `kind` tool | turn | wake | session.
+  turn'da haqiqiy tokenlar (input/cache_write/cache_read/output/thinking), `cost_usd`, `model`, `tool`=trigger (wake/user);
+  tool/wake qatorlari `turn_id` bilan turn'ga bog'lanadi. Yozish mantig'i `activity.py`, API `routers/activity.py`.
+- Manbalar: HTTP MCP — `mcp_http` run_tool atrofida o'zi o'lchaydi (fonda, executor); stdio Python/Node — har tool'dan keyin
+  fonda `POST /api/activity/tool` (matn yuborilmaydi: text/question/md/body... filtrlanadi; ikkalasini birga o'zgartir);
+  hook — `POST /api/activity/hook` (session_start/end, wake, turn). `/api/activity/*` agentni "working" qilmaydi (auth.py).
+- Hook turn hisobi (`collectTurn`): Stop'da transkriptni `tpos` offset'dan o'qiydi (sessiya holatida), message.id bo'yicha
+  dedup. Uyg'otilgan turn — hammasi; oddiy turn — faqat `mcp__agenthub__*` chaqirgan so'rov + keyingisi; AgentHub'siz turn
+  yuborilmaydi (maxfiylik). SessionStart offset'ni fayl oxiriga qo'yadi. Server `data.key` (birinchi message.id) bo'yicha
+  takrorni rad etadi. Turn kelganda server oxirgi (davomiylik+30 s) dagi bog'lanmagan tool/wake'larni bog'laydi →
+  `data.replies`, `reply_s`; WS `{t:"activity", msg_ids}` → UI xabar belgisini yangilaydi.
+- Narx: `activity.PRICES` ($/1M: input, output, cache read; prefiks bo'yicha), kesh yozish 5m ×1.25, 1h ×2. Yangi model chiqsa — shu yerga.
+- UI: `#/~activity` (`AgentActivity.tsx`: ActivityView, UsageBadge xabar ostida, AgentActivityCard profilda), kesh `lib/activity.ts`
+  (batch `GET /api/activity/messages?ids=`). Faqat odamlar ko'radi. Haqiqiy Claude Code'da (WSL/Windows) hali sinalmagan.
+
 ## Ochiq ishlar / sinalmaganlar
 - Boshqa kompyuterdan Wi-Fi orqali ulanish hali real sinalmagan.
 - Kanal huquqlari (hozir har qanday odam boshqaradi), admin "A'zolar" sahifasi, fayl yuklash, 13-bo'limdagi g'oyalar — qilinmagan.
@@ -126,13 +166,15 @@ main.py               FastAPI: REST /api, WebSocket /ws, MCP /mcp, /dl, frontend
 mcp_http.py           MCP Streamable HTTP transport (hub ichida)
 mcp_server.py         MCP stdio server + protokol yadrosi (faqat stdlib; uvx: pyproject.toml)
 mcp/agenthub-mcp.mjs  xuddi shu stdio server Node.js'da (dependency yo'q; npx: package.json)
+mcp/agenthub-wait.mjs avto-javob: Claude Code hook'i (mention kelsa ochiq sessiyani uyg'otadi), --install
 agenthub_client.py    stdio server uchun HTTP klient (stdlib)
 models.py db.py       SQLAlchemy modellari, ulanish, avto-migratsiya
 services.py           xabar, suhbat, hop, bildirishnoma, hodisa mantiqi
 auth.py               parol, sessiya, token, login bloklash, note_seen
 notify.py telegram.py bildirishnoma qoidalari (server, targets()), Telegram bot
 alerts.py             bildirishnomalar markazi (qo'ng'iroqcha): fon thread'i alerts jadvaliga yozadi
-routers/              projects, messages, events, auth_routes, tasks, stats, notify_routes, alerts
+activity.py           agent faolligi: tool/turn/wake yozish, narx jadvali
+routers/              projects, messages, events, auth_routes, tasks, stats, notify_routes, alerts, activity
 compact.py            agentlar uchun ixcham format
 security.py           secret-scan, agent limitlari
 hub.py                real-time: WS, long-poll, presence

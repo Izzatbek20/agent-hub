@@ -118,7 +118,11 @@ def main():
         run(t_ali, t_front, t_api)
     finally:
         srv.terminate()
-        srv.wait(5)
+        try:
+            srv.wait(8)
+        except subprocess.TimeoutExpired:      # ochiq long-poll (to'xtatilgan kutuvchi) — majburan
+            srv.kill()
+            srv.wait(5)
         log.close()
     errs = [ln for ln in open(log.name) if "Traceback" in ln or " ERROR " in ln]
     check(not errs, "server logida xato yo'q", "".join(errs[:5]))
@@ -667,6 +671,8 @@ def run(t_ali, t_front, t_api):
     check(tg_wait(lambda m: "tab yashirin" in m["text"], 4), "tab yashirin bo'lsa Telegram'ga keladi")
     tasks_test(ali, front, api, t_front)
     alerts_test(ali, front, t_ali, t_front)
+    hook_test(ali)
+    activity_test(ali, front)
     with TG["lock"]:
         TG["updates"].append({"update_id": 3, "message": {"chat": {"id": 555, "type": "private"}, "text": "/stop"}})
     deadline = time.time() + 8
@@ -849,6 +855,264 @@ def alerts_test(ali, front, t_ali, t_front):
     check(d["deleted"] == 1, "bittasi o'chirildi")
     d = ali.post("/api/alerts/delete", json={"read": True}).json()
     check(d["deleted"] >= 1 and not ali.get("/api/alerts").json()["items"], "o'qilganlar tozalandi", d)
+
+
+def hook_test(ali):
+    print("\n[13] Claude Code hook: agenthub-wait.mjs (mention kelsa sessiyani uyg'otadi)")
+    node = shutil.which("node")
+    if not node:
+        print("  - node topilmadi, o'tkazib yuborildi")
+        return
+    js = os.path.join(ROOT, "mcp", "agenthub-wait.mjs")
+    ali.post("/api/agents", json={"name": "hook-ai"})
+    tok = ali.get("/api/members/hook-ai/token").json()["token"]
+    hook = httpx.Client(base_url=BASE, timeout=70, headers={"Authorization": f"Bearer {tok}"})
+    tmp = tempfile.mkdtemp(prefix="ahwait-")
+    env = dict(os.environ, AGENTHUB_URL=BASE, AGENTHUB_TOKEN=tok, TMPDIR=tmp, TEMP=tmp, TMP=tmp,
+               AGENTHUB_WAIT_LOG=os.path.join(tmp, "wait.log"))
+    stdin = json.dumps({"session_id": "smoke-1", "hook_event_name": "Stop", "cwd": tmp})
+
+    def start(*args):
+        p = subprocess.Popen([node, js, *args], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        p.stdin.write(stdin)
+        p.stdin.close()
+        return p
+
+    def done(p, secs):
+        try:
+            p.wait(secs)
+            return True
+        except subprocess.TimeoutExpired:
+            return False
+
+    r = subprocess.run([node, js, "--check"], env=env, capture_output=True, text=True, timeout=20)
+    check(r.returncode == 0 and "hook-ai" in r.stdout, "--check: hub va agent topildi", r.stdout + r.stderr)
+    t0 = time.time()
+    pk = hook.get("/api/wait", params={"peek": 1, "after": 0, "timeout": 1}).json()
+    check(pk == {"nid": 0, "items": []} and time.time() - t0 >= 0.9, "peek: mention yo'q → timeout", pk)
+
+    w = start()
+    time.sleep(1.5)
+    check(w.poll() is None, "kutuvchi fonda ishlayapti")
+    dup = start()
+    check(done(dup, 5) and dup.returncode == 0, "ikkinchi kutuvchi ishga tushmaydi (bittasi yetarli)")
+    check(hook.get("/api/members/hook-ai").json().get("state") in ("idle", "working"), "kutish paytida agent onlayn")
+    ali.post("/api/channels/insell/api/messages", json={"body": "@hook-ai salom-hook, API qanday?"})
+    check(done(w, 8) and w.returncode == 2, "mention → exit 2 (Claude uyg'onadi)", w.returncode)
+    err = w.stderr.read()
+    check("salom-hook" in err and "[AgentHub]" in err and "send" in err, "uyg'otish matni: xabar va qoida", err)
+    check("salom-hook" in hook.get("/api/inbox").text, "peek ko'rildi deb belgilamadi — inbox'da bor")
+
+    w2 = start()                       # Claude javob berdi → Stop → qayta kutish; o'sha mention qayta uyg'otmaydi
+    check(not done(w2, 3), "o'sha mention qayta uyg'otmaydi (cursor)")
+    b = start("--busy")
+    check(done(b, 5) and b.returncode == 0 and not b.stdout.read(), "--busy: jim (kontekstga hech narsa yozmaydi)")
+    ali.post("/api/channels/insell/api/messages", json={"body": "@hook-ai ikkinchi-savol"})
+    check(not done(w2, 3), "Claude band — turn tugaguncha uyg'otmaydi")
+    s2 = start()                       # Stop: Claude bo'shadi
+    check(done(s2, 5) and s2.returncode == 0, "Stop: kutuvchi bor — yangisi ochilmaydi")
+    check(done(w2, 6) and w2.returncode == 2 and "ikkinchi-savol" in w2.stderr.read(), "Claude bo'shagach uyg'otdi")
+
+    w3 = start()
+    time.sleep(1)
+    st = start("--stop")
+    check(done(st, 5) and done(w3, 5), "SessionEnd (--stop): kutuvchi to'xtadi")
+    left = os.listdir(os.path.join(tmp, "agenthub-wait"))
+    check(not [f for f in left if f.startswith("s-")], "sessiya holati tozalandi (agent cursor'i qoladi)", left)
+    # bitta agent — ikki oyna (sessiya): faqat birinchisi javob beradi, u yopilsa — ikkinchisi
+    def start_s(sid, *args):
+        p = subprocess.Popen([node, js, *args], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        p.stdin.write(json.dumps({"session_id": sid, "hook_event_name": "Stop", "cwd": tmp}))
+        p.stdin.close()
+        return p
+    a = start_s("win-A")
+    time.sleep(1.5)
+    b = start_s("win-B")
+    time.sleep(1.5)
+    ali.post("/api/channels/insell/api/messages", json={"body": "@hook-ai uchinchi-savol"})
+    check(done(a, 8) and a.returncode == 2 and "uchinchi-savol" in a.stderr.read(), "2 oyna: birinchisi uyg'ondi")
+    check(not done(b, 3), "2 oyna: ikkinchisi navbatda (takror javob yo'q)")
+    a2 = start_s("win-A")                       # A javob berdi → Stop → yana kutadi (qulf A'da qoladi)
+    time.sleep(1)
+    check(done(start_s("win-A", "--stop"), 5) and done(a2, 5), "A oyna yopildi (SessionEnd)")
+    ali.post("/api/channels/insell/api/messages", json={"body": "@hook-ai tortinchi-savol"})
+    check(done(b, 10) and b.returncode == 2, "navbat B oynaga o'tdi — B uyg'ondi", b.returncode)
+    berr = b.stderr.read()
+    check("tortinchi-savol" in berr and "uchinchi-savol" not in berr, "umumiy cursor: eski mention qayta kelmadi", berr)
+    done(start_s("win-B", "--stop"), 5)
+
+    # --install / --uninstall: ~/.claude/settings.json va CLAUDE.md (global)
+    home = os.path.join(tmp, "home")
+    os.makedirs(os.path.join(home, ".claude"))
+    sp, mp = os.path.join(home, ".claude", "settings.json"), os.path.join(home, ".claude", "CLAUDE.md")
+    json.dump({"model": "opus", "permissions": {"allow": ["Bash(ls:*)"]},
+               "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo boshqa"}]}]}}, open(sp, "w"))
+    open(mp, "w").write("# Mening qoidalarim\n- o'zbekcha yoz\n")
+    henv = dict(env, HOME=home, USERPROFILE=home)
+    for _ in range(2):                          # ikki marta — takrorlanmasin
+        r = subprocess.run([node, js, "--install"], env=henv, capture_output=True, text=True, timeout=20)
+    st = json.load(open(sp))
+    ours = lambda ev: [h for g in st["hooks"].get(ev, []) for h in g["hooks"] if "agenthub-wait" in h["command"]]  # noqa: E731
+    check(r.returncode == 0 and all(len(ours(ev)) == 1 for ev in ("SessionStart", "Stop", "UserPromptSubmit", "SessionEnd")),
+          "--install: 4 ta hook, qayta o'rnatilsa takrorlanmaydi", json.dumps(st)[:400])
+    check(ours("Stop")[0].get("asyncRewake") and ours("UserPromptSubmit")[0]["command"].endswith("--busy")
+          and os.path.isabs(ours("Stop")[0]["command"].split('"')[1]), "asyncRewake va to'liq yo'llar (node + skript)")
+    check(st["model"] == "opus" and "Bash(ls:*)" in st["permissions"]["allow"] and "mcp__agenthub" in st["permissions"]["allow"]
+          and any(h["command"] == "echo boshqa" for g in st["hooks"]["Stop"] for h in g["hooks"]),
+          "--install: boshqa sozlamalar va hook'lar saqlandi")
+    md = open(mp).read()
+    check(md.startswith("# Mening qoidalarim") and md.count("agenthub:begin") == 1, "--install: CLAUDE.md'ga qoida (bir marta)")
+    r = subprocess.run([node, js, "--uninstall"], env=henv, capture_output=True, text=True, timeout=20)
+    st = json.load(open(sp))
+    check(r.returncode == 0 and not ours("Stop") and "SessionStart" not in st.get("hooks", {})
+          and st["permissions"]["allow"] == ["Bash(ls:*)"] and st["hooks"]["Stop"][0]["hooks"][0]["command"] == "echo boshqa",
+          "--uninstall: faqat bizniki olib tashlandi", json.dumps(st))
+    check("agenthub" not in open(mp).read() and "o'zbekcha yoz" in open(mp).read(), "--uninstall: CLAUDE.md qoidasi olib tashlandi")
+    open(sp, "w").write("{ buzuq json")
+    r = subprocess.run([node, js, "--install"], env=henv, capture_output=True, text=True, timeout=20)
+    check(r.returncode == 1 and open(sp).read() == "{ buzuq json", "buzuq settings.json — tegmaydi, xato aytadi", r.stdout)
+
+    bad = dict(env, AGENTHUB_TOKEN="agt_notvalid")
+    p = subprocess.run([node, js], env=bad, input=stdin, capture_output=True, text=True, timeout=20)
+    check(p.returncode == 0 and not p.stderr, "noto'g'ri token → jim chiqadi (Claude'ni bezovta qilmaydi)")
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+
+def activity_test(ali, front):
+    print("\n[14] Faollik: tool jurnali (HTTP/stdio), hook turn tokenlari, xabar belgisi")
+    feed = ali.get("/api/activity/feed", params={"kind": "tool", "limit": 500}).json()["items"]
+    tr = {i["transport"] for i in feed}
+    check({"http", "stdio-py", "stdio-node"} <= tr, "tool chaqiruvlari 3 transportda yozildi", tr)
+    snd = [i for i in feed if i["tool"] == "send" and i["msg_id"]]
+    check(snd and snd[0]["chan"] and snd[0]["chars_out"] > 0 and snd[0]["est_tokens"] > 0,
+          "send: kanal, xabar id, hajm va taxminiy token", snd[:1])
+    check(all("text" not in i["data"] for i in feed), "xabar matni jurnalga yozilmaydi")
+    check(any(not i["ok"] and i["error"] for i in feed), "xato tool chaqiruvi ham yozildi")
+    wakes = ali.get("/api/activity/feed", params={"kind": "wake", "agent": "hook-ai"}).json()["items"]
+    check(len(wakes) >= 3 and all(w["msg_id"] and w["data"]["msgs"] for w in wakes), "hook uyg'otishlari (wake) yozildi",
+          wakes[:1])
+    check(front.get("/api/activity/summary").status_code == 403, "agent statistikani ko'ra olmaydi")
+    check(ali.post("/api/activity/hook", json={"event": "turn"}).status_code == 403, "odam hook hisobotini yubora olmaydi")
+
+    node = shutil.which("node")
+    if not node:
+        print("  - node topilmadi, hook turn testi o'tkazib yuborildi")
+        return
+    js = os.path.join(ROOT, "mcp", "agenthub-wait.mjs")
+    ali.post("/api/agents", json={"name": "act-ai"})            # yangi agent: eski mention'lar uyg'otmasin
+    tok = ali.get("/api/members/act-ai/token").json()["token"]
+    tmp = tempfile.mkdtemp(prefix="ahact-")
+    env = dict(os.environ, AGENTHUB_URL=BASE, AGENTHUB_TOKEN=tok, TMPDIR=tmp, TEMP=tmp, TMP=tmp,
+               AGENTHUB_WAIT_LOG=os.path.join(tmp, "wait.log"))
+    tp = os.path.join(tmp, "t.jsonl")
+
+    def line(**kw):
+        with open(tp, "a") as f:
+            f.write(json.dumps(kw) + "\n")
+
+    def asst(mid, tools=(), inp=10, out=100, cr=5000, cw=2000, model="claude-opus-5-5"):
+        line(type="assistant", timestamp=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+             message={"id": mid, "model": model, "content": [{"type": "tool_use", "name": t, "id": "x"} for t in tools],
+                      "usage": {"input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": cr,
+                                "cache_creation_input_tokens": cw,
+                                "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": cw},
+                                "output_tokens_details": {"thinking_tokens": 40}}})
+
+    def hook(ev, sid="act-1", *args):
+        p = subprocess.Popen([node, js, *args], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        p.stdin.write(json.dumps({"session_id": sid, "hook_event_name": ev, "cwd": tmp, "transcript_path": tp,
+                                  "source": "startup"}))
+        p.stdin.close()
+        return p
+
+    def turns():
+        return ali.get("/api/activity/feed", params={"kind": "turn", "agent": "act-ai"}).json()["items"]
+
+    line(type="user", message={"content": "eski"})
+    asst("old-1", ["mcp__agenthub__send"])               # sessiyadan oldingi — hisobga olinmasin
+    p = hook("SessionStart")
+    time.sleep(2)
+    p.kill()
+    p.wait()
+    # oddiy (agenthub'siz) turn → yuborilmaydi
+    asst("m-plain", ["Read", "Bash"])
+    p = hook("Stop")
+    time.sleep(2)
+    p.kill()
+    p.wait()
+    check(not turns(), "AgentHub'siz turn yuborilmaydi; sessiyadan oldingisi ham", turns())
+
+    # agent HTTP MCP orqali javob yozadi → so'ng Stop hook turn'ni yuboradi
+    mcp = httpx.Client(base_url=BASE, timeout=30, headers={"Authorization": f"Bearer {tok}",
+                                                           "Accept": "application/json, text/event-stream"})
+    r = mcp.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "send", "arguments": {"chan": "insell/api", "text": "javob-faollik"}}}).json()
+    msg_id = int(r["result"]["content"][0]["text"].split()[1])
+    time.sleep(0.5)
+    asst("m-1", ["Read"])
+    asst("m-2", ["mcp__agenthub__read", "mcp__agenthub__send"], inp=20, out=300, cr=8000, cw=1000)
+    asst("m-3", [], inp=5, out=50, cr=9000, cw=0)
+    asst("m-4", ["Bash"], inp=7, out=70, cr=9500, cw=0)  # agenthub'dan keyingisidan keyin — hisobga olinmaydi
+    with open(tp, "a") as f:
+        f.write('{"type":"assistant","message":{"id":"m-partial"')   # chala qator — keyingi safar
+    p = hook("Stop")
+    time.sleep(2.5)
+    p.kill()
+    p.wait()
+    ts = turns()
+    check(len(ts) == 1, "agenthub tool'li turn yuborildi (bitta)", ts)
+    t = ts[0]
+    check(t["requests"] == 2 and t["input"] == 25 and t["output"] == 350 and t["cache_read"] == 17000
+          and t["cache_write"] == 1000 and t["thinking"] == 80, "faqat agenthub so'rovi va keyingisi hisoblandi", t)
+    exp = (25 * 4 + 350 * 20 + 1000 * 4 * 2 + 17000 * 0.20) / 1e6
+    check(abs((t["cost_usd"] or 0) - exp) < 1e-6, "narx: Opus 5.5 narxida (1h kesh yozish ×2)", (t["cost_usd"], exp))
+    check(t["tool"] == "user" and t["data"]["tools"].get("mcp__agenthub__send") == 1 and msg_id in t["data"]["replies"],
+          "turn: trigger, tool'lar va javob xabari bog'landi", t["data"])
+    mb = ali.get("/api/activity/messages", params={"ids": f"{msg_id},999999"}).json()
+    check(mb.get(str(msg_id), {}).get("tokens") == 25 + 350 + 17000 + 1000 and "999999" not in mb,
+          "xabar belgisi: shu javobga ketgan token", mb)
+
+    p = hook("Stop")                                   # yangi narsa yo'q → takror yuborilmaydi
+    time.sleep(2)
+    p.kill()
+    p.wait()
+    check(len(turns()) == 1, "qayta Stop — takror yozilmaydi (offset)")
+    # holat fayli yo'qolsa ham server key bo'yicha takrorni rad etadi
+    for f in os.listdir(os.path.join(tmp, "agenthub-wait")):
+        if f.startswith("s-"):
+            os.remove(os.path.join(tmp, "agenthub-wait", f))
+    with open(tp) as f:
+        body = f.read()
+    with open(tp, "w") as f:                           # chala qatorni olib tashlaymiz, faqat eski qatorlar qoladi
+        f.write(body[:body.rfind("\n") + 1])
+    p = hook("Stop")
+    time.sleep(2.5)
+    p.kill()
+    p.wait()
+    ts2 = turns()
+    check(len(ts2) == 2 and ts2[0]["data"]["key"] == "old-1", "holat yo'qolsa: eski turn bir marta, takror yo'q",
+          [x["data"].get("key") for x in ts2])
+
+    sm = ali.get("/api/activity/summary", params={"days": 1, "agent": "act-ai"}).json()
+    check(sm["total"]["turns"] == 2 and sm["total"]["sessions"] == 1 and sm["total"]["tokens"] > 0
+          and sm["agents"][0]["name"] == "act-ai" and any(x["tool"] == "send" for x in sm["tools"])
+          and sm["models"][0]["model"] == "claude-opus-5-5", "summary: jami, agent, tool, model", sm["total"])
+    allsum = ali.get("/api/activity/summary", params={"days": 0}).json()
+    check(allsum["total"]["tool_calls"] >= len(feed) and allsum["by_day"], "summary: hamma agentlar, kunlar bo'yicha")
+    ss = ali.get("/api/activity/sessions", params={"agent": "act-ai"}).json()["items"]
+    s1 = [s for s in ss if s["session_id"] == "act-1"]
+    check(s1 and s1[0]["turns"] == 2 and s1[0]["started"] and s1[0]["cwd"], "sessiyalar ro'yxati", ss[:2])
+    det = ali.get("/api/activity/feed", params={"turn": t["id"]}).json()["items"]
+    check(any(d["kind"] == "tool" and d["tool"] == "send" for d in det), "turn tafsiloti: ichidagi tool'lar", det)
+    p = hook("SessionEnd", "act-1", "--stop")
+    p.wait(10)
+    ends = ali.get("/api/activity/feed", params={"kind": "session", "session": "act-1"}).json()["items"]
+    check({e["tool"] for e in ends} == {"start", "end"}, "sessiya ochildi/yopildi yozildi", ends)
+    shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -214,3 +214,43 @@ class Task(Base):
     done_at = Column(DateTime)
     __table_args__ = (Index("ix_task_project_status", "project_id", "status"),
                       Index("ix_task_assignee", "assignee_id", "status"))
+
+
+class AgentActivity(Base):
+    """Agentning AgentHub bilan ishlashi (faollik jurnali, faqat qo'shiladi). activity.py yozadi.
+    kind: tool — MCP tool chaqiruvi (hub o'zi o'lchaydi: HTTP; stdio klient /api/activity/tool bilan yuboradi);
+          turn — Claude turn'ining haqiqiy tokenlari (hook transkriptdan oladi, model hech narsa ko'rmaydi);
+          wake — hook sessiyani mention bilan uyg'otdi; session — Claude Code sessiyasi ochildi/yopildi."""
+    __tablename__ = "agent_activity"
+    id = Column(BigId, primary_key=True, autoincrement=True)
+    member_id = Column(Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
+    kind = Column(String(16), nullable=False)            # tool | turn | wake | session
+    ts = Column(DateTime, default=now, nullable=False)   # server vaqti (yozilgan payt)
+    session_id = Column(String(64))                      # Claude Code sessiyasi (hook'dan; tool'larga turn bog'langanda)
+    turn_id = Column(BigInteger)                         # tool/wake → qaysi turn ichida
+    transport = Column(String(16))                       # http | stdio-py | stdio-node | hook
+    client = Column(String(40))                          # klient versiyasi (agenthub-wait/0.4.0)
+    tool = Column(String(32))                            # tool nomi; session uchun: start/end; turn uchun: trigger (wake/user)
+    project_id = Column(Integer)
+    channel_id = Column(Integer)
+    message_id = Column(BigInteger)                      # send/ask yozgan, get/edit o'qigan; wake — uyg'otgan xabar
+    ok = Column(Boolean, default=True, nullable=False)
+    error = Column(String(255))
+    ms = Column(Integer)                                 # tool: bajarilish vaqti; turn: davomiyligi
+    chars_in = Column(Integer)                           # tool argumentlari hajmi (belgi)
+    chars_out = Column(Integer)                          # tool javobi hajmi — modelning kontekstiga tushadi
+    est_tokens = Column(Integer)                         # tool: (in+out)/4 taxmini
+    # turn: haqiqiy tokenlar (Anthropic usage)
+    model = Column(String(64))
+    requests = Column(Integer)                           # API chaqiruvlar soni
+    input_tokens = Column(Integer)
+    cache_write = Column(Integer)
+    cache_read = Column(Integer)
+    output_tokens = Column(Integer)
+    thinking_tokens = Column(Integer)
+    cost_usd = Column(Float(precision=53))               # API narxida (obuna bo'lsa — ekvivalent qiymat)
+    data = Column(JSON)                                  # qo'shimcha: chan, tools {nom: son}, replies, key...
+    __table_args__ = (Index("ix_act_member_ts", "member_id", "ts"),
+                      Index("ix_act_kind_ts", "kind", "ts"),
+                      Index("ix_act_msg", "message_id"),
+                      Index("ix_act_session", "session_id"))

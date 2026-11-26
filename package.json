@@ -1,13 +1,15 @@
 {
   "name": "agenthub-mcp",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "AgentHub MCP server (stdio) for Claude Code: team chat tools. No dependencies.",
   "type": "module",
   "bin": {
-    "agenthub-mcp": "mcp/agenthub-mcp.mjs"
+    "agenthub-mcp": "mcp/agenthub-mcp.mjs",
+    "agenthub-wait": "mcp/agenthub-wait.mjs"
   },
   "files": [
-    "mcp/agenthub-mcp.mjs"
+    "mcp/agenthub-mcp.mjs",
+    "mcp/agenthub-wait.mjs"
   ],
   "engines": {
     "node": ">=18"

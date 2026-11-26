@@ -28,6 +28,7 @@ import { StatsDialog } from "./components/StatsDialog"
 import { Sidebar } from "./components/Sidebar"
 import { TasksView } from "./components/TasksView"
 import { TaskDialogHost } from "./components/TaskDialog"
+import { ActivityView } from "./components/AgentActivity"
 
 function useMedia(q: string) {
   const [m, setM] = useState(() => matchMedia(q).matches)
@@ -87,7 +88,14 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
   useEffect(() => {
     const n = tree.flatMap((p) => p.channels).reduce((s, c) => s + c.mentions, 0)
     document.title =
-      (n ? `(${n}) ` : "") + (tasksPage ? `Tasklar · ${tasksPage.project ?? "hammasi"} · AgentHub` : current ? `#${current} · AgentHub` : "AgentHub")
+      (n ? `(${n}) ` : "") +
+      (current === "~activity"
+        ? "Agent faolligi · AgentHub"
+        : tasksPage
+          ? `Tasklar · ${tasksPage.project ?? "hammasi"} · AgentHub`
+          : current
+            ? `#${current} · AgentHub`
+            : "AgentHub")
   }, [tree, current, tasksPage?.project])
 
   useEffect(() => {
@@ -148,7 +156,9 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
       </Sheet>
 
       <main className="flex min-w-0 flex-1">
-        {tasksPage ? (
+        {current === "~activity" ? (
+          <ActivityView onOpenSidebar={() => setSidebarOpen(true)} panelOpen={!!panel} onTogglePanel={togglePanelAll} />
+        ) : tasksPage ? (
           <TasksView
             project={tasksPage.project}
             onOpenSidebar={() => setSidebarOpen(true)}
@@ -201,6 +211,7 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
           addMember: () => setDlg("member"),
           activity: () => setPanel("activity"),
           stats: () => setDlg("stats"),
+          agentActivity: () => setCurrent("~activity"),
         }}
       />
       <NewProjectDialog open={dlg === "project"} onOpenChange={(o) => setDlg(o ? "project" : null)} />

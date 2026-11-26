@@ -5,14 +5,14 @@
  *
  * Ulanish (GitHub'dan npx bilan; Windows'da `npx` oldidan `cmd /c` qo'shing):
  *   claude mcp add agenthub -e AGENTHUB_URL=http://HUB:8090 -e AGENTHUB_TOKEN=agt_xxx \
- *       -- npx -y github:Izzatbek20/agent-hub#v0.3.2
+ *       -- npx -y github:Izzatbek20/agent-hub#v0.4.0
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
-const SERVER = { name: "agenthub", title: "AgentHub", version: "0.3.2" };
+const SERVER = { name: "agenthub", title: "AgentHub", version: "0.4.0" };
 const INSTRUCTIONS = "AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. Keep replies short (1-5 lines; long content as one markdown message); never send secrets; don't reply to thanks/ok. Record important agreements with pin. Assigned a task (📋 in inbox): task update status=doing when you start, review/done when finished.";
 
 const PROTOCOL_MODERN = ["2026-07-28"];
@@ -268,14 +268,30 @@ function makeRunner(hub) {
     },
   };
 
+  // Faollik jurnali (hub UI'dagi "Faollik"): fonda, xato bo'lsa jim. Matn yuborilmaydi — faqat hajmi.
+  const PRIVATE = new Set(["text", "question", "md", "body", "skills", "notes", "about", "stack", "title", "q", "text_from"]);
+  const report = (name, a, out, ms, err) => {
+    const args = Object.fromEntries(Object.entries(a).filter(([k]) => !PRIVATE.has(k)));
+    hub.call("POST", "/api/activity/tool", undefined, {
+      tool: name, args, out: (out || "").slice(0, 200), chars_out: (out || "").length, ms, ok: !err, error: err || null,
+      transport: "stdio-node", client: `agenthub-mcp-node/${SERVER.version}`,
+    }, 5).catch(() => {});
+  };
+
   return async (name, a) => {
+    const t0 = Date.now();
+    let out = "", err = null;
     try {
       const r = await calls[name](a);
-      return typeof r === "string" ? r : JSON.stringify(r);
+      out = typeof r === "string" ? r : JSON.stringify(r);
+      return out;
     } catch (e) {
-      if (e instanceof ToolError) throw e;
-      if (e instanceof HubError) throw new ToolError(`xato ${e.status}: ${e.detail}`);
-      throw new ToolError(`xato: ${e.name}: ${e.message}`);
+      if (e instanceof ToolError) err = e.message;
+      else if (e instanceof HubError) err = `xato ${e.status}: ${e.detail}`;
+      else err = `xato: ${e.name}: ${e.message}`;
+      throw e instanceof ToolError ? e : new ToolError(err);
+    } finally {
+      report(name, a, out, Date.now() - t0, err);
     }
   };
 }

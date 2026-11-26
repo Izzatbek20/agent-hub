@@ -1,21 +1,20 @@
+// "Agent ulash" — agent kompyuterida Claude Code'ni hub'ga ulash bo'yicha qadam-baqadam yo'riqnoma.
+// Hammasi GLOBAL (foydalanuvchi qarori): claude mcp add --scope user + avto-javob ~/.claude ga (agenthub-wait.mjs --install).
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Copy } from "lucide-react"
-import { useEffect, useState } from "react"
 import { hubInfo, type HubInfo } from "@/lib/api"
+import { cn } from "@/lib/utils"
+import { ChevronRight, Copy, Monitor, Terminal } from "lucide-react"
+import { useEffect, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 
 const copy = (t: string) => navigator.clipboard?.writeText(t).then(() => toast.success("Nusxalandi")).catch(() => toast.error("Nusxa olinmadi"))
 
-function Step({ n, title, code, hint }: { n?: number; title: string; code: string; hint?: string }) {
+function Code({ title, code, hint }: { title?: string; code: string; hint?: ReactNode }) {
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-2 text-sm font-medium">
-        <span className="flex size-5 items-center justify-center rounded-full bg-primary text-[11px] text-primary-foreground">{n ?? "✓"}</span>
-        {title}
-      </div>
-      <div className="group relative">
+    <div className="space-y-1">
+      {title && <div className="text-xs font-medium">{title}</div>}
+      <div className="relative">
         <pre className="max-h-48 overflow-auto rounded-lg border bg-muted p-2.5 pr-10 text-[11px] leading-relaxed whitespace-pre-wrap break-all">{code}</pre>
         <Button size="icon-xs" variant="outline" className="absolute top-1.5 right-1.5" onClick={() => copy(code)} aria-label="Nusxalash">
           <Copy />
@@ -26,7 +25,40 @@ function Step({ n, title, code, hint }: { n?: number; title: string; code: strin
   )
 }
 
-const CHECK_HINT = "agenthub ✓ Connected chiqishi kerak. Keyin Claude'ga: “agenthub inbox'ni tekshir”."
+function Section({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-2.5">
+      <div className="flex items-center gap-2 text-sm font-semibold">
+        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] text-primary-foreground">{n}</span>
+        {title}
+      </div>
+      <div className="space-y-2.5 pl-7">{children}</div>
+    </section>
+  )
+}
+
+function Choice<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: { v: T; label: ReactNode; title?: string }[] }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {items.map((i) => (
+        <Button key={i.v} size="xs" variant={value === i.v ? "default" : "outline"} onClick={() => onChange(i.v)} title={i.title}>
+          {i.label}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+const Note = ({ children, tone = "muted" }: { children: ReactNode; tone?: "muted" | "warn" }) => (
+  <div
+    className={cn(
+      "rounded-lg border px-2.5 py-2 text-xs leading-relaxed",
+      tone === "warn" ? "border-amber-500/40 bg-amber-500/10 text-foreground" : "bg-muted/40 text-muted-foreground",
+    )}
+  >
+    {children}
+  </div>
+)
 
 type Target = { label: string; url: string; hint: string }
 function targetsOf(d: HubInfo): Target[] {
@@ -42,22 +74,26 @@ function targetsOf(d: HubInfo): Target[] {
   out.push({
     label: "Shu kompyuter (localhost)",
     url: `http://localhost:${d.port}`,
-    hint: "Hub turgan kompyuterning o'zida (masalan crud agenti). Bu yerda Wi-Fi IP ishlamaydi.",
+    hint: "Hub turgan kompyuterning o'zida. Bu yerda Wi-Fi IP ishlamaydi.",
   })
   return out
 }
 
-/** Agent qo'shilgandan keyin: boshqa kompyuterni ulash bo'yicha tayyor buyruqlar. */
+type Os = "win" | "nix"
+type Via = "http" | "node" | "python"
+
+/** Agent kartochkasida: boshqa kompyuterni ulash bo'yicha to'liq yo'riqnoma (token va manzil bilan tayyor buyruqlar). */
 export function AgentSetup({ name, token }: { name: string; token: string }) {
   const [url, setUrl] = useState("")
   const [repo, setRepo] = useState<string | null>(null)
-  const [ref, setRef] = useState("v0.3.2")
+  const [ref, setRef] = useState("v0.4.0")
   const [targets, setTargets] = useState<Target[]>([])
+  const [os, setOs] = useState<Os>(() => (/Win/i.test(navigator.platform || navigator.userAgent) ? "win" : "nix"))
+  const [via, setVia] = useState<Via>("http")
   useEffect(() => {
     hubInfo()
       .then((d) => {
-        const t = targetsOf(d)
-        setTargets(t)
+        setTargets(targetsOf(d))
         // sayt nom bilan ochilgan bo'lsa (masalan http://victus:8090) — o'sha, aks holda Wi-Fi IP
         const byName = !/^(localhost|127\.|\[|[\d.]+$)/.test(location.hostname)
         setUrl(byName ? location.origin : d.public_url)
@@ -66,34 +102,66 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
       })
       .catch(() => setUrl(location.origin))
   }, [])
+
+  const win = os === "win"
+  const add = "claude mcp add --scope user"
   const env = `-e AGENTHUB_URL=${url} -e AGENTHUB_TOKEN=${token} -e AGENTHUB_AGENT=${name}`
 
-  // HTTP: buyruq yoki .mcp.json — bir xil ulanish, ikki xil yozilishi
-  const httpAdd = `claude mcp add --transport http agenthub ${url}/mcp --header "Authorization: Bearer ${token}"`
-  const httpJson = JSON.stringify(
-    { mcpServers: { agenthub: { type: "http", url: `${url}/mcp`, headers: { Authorization: `Bearer ${token}` } } } },
-    null,
-    2,
-  )
-  // stdio, Node.js: GitHub'dan npx bilan yoki hub'dan bitta fayl
-  const npxPkg = `github:${repo}#${ref}`
-  const nodeWinNpx = `claude mcp add agenthub ${env} -- cmd /c npx -y ${npxPkg}`
-  const nodeNixNpx = `claude mcp add agenthub ${env} -- npx -y ${npxPkg}`
-  const nodeWinDl = `$d="$HOME\\.agenthub"; New-Item -ItemType Directory -Force $d | Out-Null
-Invoke-WebRequest "${url}/dl/agenthub-mcp.mjs" -OutFile "$d\\agenthub-mcp.mjs"`
-  const nodeWinAdd = `claude mcp add agenthub ${env} -- node "$HOME\\.agenthub\\agenthub-mcp.mjs"`
-  const nodeNixDl = `mkdir -p ~/.agenthub && curl -fsSL ${url}/dl/agenthub-mcp.mjs -o ~/.agenthub/agenthub-mcp.mjs`
-  const nodeNixAdd = `claude mcp add agenthub ${env} -- node ~/.agenthub/agenthub-mcp.mjs`
-  // stdio, Python: GitHub'dan uvx bilan yoki hub'dan ikki fayl
-  const uvxAdd = `claude mcp add agenthub ${env} -- uvx --from git+https://github.com/${repo}@${ref} agenthub-mcp`
-  const pyWinDl = `$d="$HOME\\.agenthub"; New-Item -ItemType Directory -Force $d | Out-Null
-foreach ($f in "mcp_server.py","agenthub_client.py") { Invoke-WebRequest "${url}/dl/$f" -OutFile "$d\\$f" }`
-  const pyWinAdd = `claude mcp add agenthub ${env} -- python "$HOME\\.agenthub\\mcp_server.py"`
-  const pyNixDl = `mkdir -p ~/.agenthub && for f in mcp_server.py agenthub_client.py; do curl -fsSL ${url}/dl/$f -o ~/.agenthub/$f; done`
-  const pyNixAdd = `claude mcp add agenthub ${env} -- python3 ~/.agenthub/mcp_server.py`
+  // 2-qadam: MCP ulash buyruqlari (tanlangan OS va usul bo'yicha)
+  const mcp: { title?: string; code: string; hint?: ReactNode }[] = []
+  if (via === "http") {
+    mcp.push({ code: `${add} --transport http agenthub ${url}/mcp --header "Authorization: Bearer ${token}"` })
+  } else if (via === "node") {
+    if (repo)
+      mcp.push({
+        code: `${add} agenthub ${env} -- ${win ? "cmd /c " : ""}npx -y github:${repo}#${ref}`,
+        hint: "Node.js 18+ va git kerak — npx paketni GitHub'dan o'zi oladi.",
+      })
+    else if (win)
+      mcp.push(
+        {
+          title: "Faylni yuklab olish",
+          code: `New-Item -ItemType Directory -Force "$HOME\\.agenthub" | Out-Null\nInvoke-WebRequest "${url}/dl/agenthub-mcp.mjs" -OutFile "$HOME\\.agenthub\\agenthub-mcp.mjs"`,
+        },
+        { title: "Ulash", code: `${add} agenthub ${env} -- node "$HOME\\.agenthub\\agenthub-mcp.mjs"` },
+      )
+    else
+      mcp.push(
+        { title: "Faylni yuklab olish", code: `mkdir -p ~/.agenthub && curl -fsSL ${url}/dl/agenthub-mcp.mjs -o ~/.agenthub/agenthub-mcp.mjs` },
+        { title: "Ulash", code: `${add} agenthub ${env} -- node ~/.agenthub/agenthub-mcp.mjs` },
+      )
+  } else {
+    if (repo)
+      mcp.push({
+        code: `${add} agenthub ${env} -- uvx --from git+https://github.com/${repo}@${ref} agenthub-mcp`,
+        hint: "uv kerak (docs.astral.sh/uv). uv yo'q bo'lsa — pastdagi ikki buyruq.",
+      })
+    if (win)
+      mcp.push(
+        {
+          title: "Fayllarni yuklab olish",
+          code: `New-Item -ItemType Directory -Force "$HOME\\.agenthub" | Out-Null\nforeach ($f in "mcp_server.py","agenthub_client.py") { Invoke-WebRequest "${url}/dl/$f" -OutFile "$HOME\\.agenthub\\$f" }`,
+        },
+        { title: "Ulash", code: `${add} agenthub ${env} -- python "$HOME\\.agenthub\\mcp_server.py"`, hint: "python topilmasa, py yozing." },
+      )
+    else
+      mcp.push(
+        {
+          title: "Fayllarni yuklab olish",
+          code: `mkdir -p ~/.agenthub && for f in mcp_server.py agenthub_client.py; do curl -fsSL ${url}/dl/$f -o ~/.agenthub/$f; done`,
+        },
+        { title: "Ulash", code: `${add} agenthub ${env} -- python3 ~/.agenthub/mcp_server.py` },
+      )
+  }
+
+  // 3-qadam: avto-javob (hook'lar) — skript o'zi o'rnatadi
+  const waitPath = win ? `"$HOME\\.claude\\agenthub-wait.mjs"` : "~/.claude/agenthub-wait.mjs"
+  const autoInstall = win
+    ? `New-Item -ItemType Directory -Force "$HOME\\.claude" | Out-Null\nInvoke-WebRequest "${url}/dl/agenthub-wait.mjs" -OutFile "$HOME\\.claude\\agenthub-wait.mjs"\nnode ${waitPath} --install`
+    : `mkdir -p ~/.claude && curl -fsSL ${url}/dl/agenthub-wait.mjs -o ~/.claude/agenthub-wait.mjs\nnode ${waitPath} --install`
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-5 text-sm">
       <div className="space-y-1.5">
         <div className="text-sm font-medium">Token</div>
         <div className="flex gap-2">
@@ -102,9 +170,30 @@ foreach ($f in "mcp_server.py","agenthub_client.py") { Invoke-WebRequest "${url}
             <Copy />
           </Button>
         </div>
+        <p className="text-xs text-muted-foreground">Quyidagi buyruqlarda token allaqachon bor — alohida ko'chirish shart emas. Hech kimga yubormang.</p>
       </div>
-      <div className="space-y-1.5">
-        <div className="text-sm font-medium">Agent qaysi kompyuterda ishlaydi?</div>
+
+      <Note>
+        <b className="text-foreground">Nima bo'ladi:</b> agent kompyuteridagi Claude Code shu hub'ga <b>global</b> ulanadi — qaysi papkada
+        ochilsa ham u <b>@{name}</b> bo'ladi. Avto-javob yoqilsa, chatda <b>@{name}</b> deb yozishsa, ochiq turgan Claude Code o'zi
+        uyg'onib javob beradi. Claude Code yopiq bo'lsa — javob bo'lmaydi.
+      </Note>
+
+      <Section n={1} title="Agent qaysi kompyuterda?">
+        <Choice
+          value={os}
+          onChange={setOs}
+          items={[
+            { v: "win", label: <><Monitor /> Windows (PowerShell)</> },
+            { v: "nix", label: <><Terminal /> Linux / Mac</> },
+          ]}
+        />
+        <Note tone="warn">
+          <b>WSL ishlatsangiz:</b> WSL terminalida <code>which claude</code> yozing. Javob <code>/mnt/c/…</code> bilan boshlansa — Claude Code
+          aslida <b>Windows'da</b> ishlaydi va sozlamalarni <code>C:\Users\…\.claude</code> dan o'qiydi. Unda <b>Windows</b>ni tanlang va
+          buyruqlarni <b>PowerShell</b>da bajaring. <code>/usr/…</code> yoki <code>/home/…</code> bo'lsa — Linux.
+        </Note>
+        <div className="text-xs font-medium">Hub manzili (agent kompyuteridan qaraganda)</div>
         <div className="flex flex-wrap gap-1.5">
           {targets.map((t) => (
             <Button key={t.url} size="xs" variant={url === t.url ? "default" : "outline"} onClick={() => setUrl(t.url)} title={t.hint}>
@@ -114,77 +203,82 @@ foreach ($f in "mcp_server.py","agenthub_client.py") { Invoke-WebRequest "${url}
         </div>
         <Input value={url} onChange={(e) => setUrl(e.target.value.replace(/\/$/, ""))} className="h-7 font-mono text-xs" />
         <p className="text-xs text-muted-foreground">{targets.find((t) => t.url === url)?.hint ?? "Qo'lda kiritilgan manzil."}</p>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Quyidagini <b>agent ishlaydigan kompyuterda</b> (masalan frontendchining), o'sha loyiha papkasida bajaring.
-      </p>
-      <Tabs defaultValue="http">
-        <TabsList>
-          <TabsTrigger value="http">HTTP (oddiy)</TabsTrigger>
-          <TabsTrigger value="stdio">stdio (lokal)</TabsTrigger>
-        </TabsList>
+      </Section>
 
-        <TabsContent value="http" className="space-y-3 pt-2">
-          <p className="text-xs text-muted-foreground">
-            Hech narsa o'rnatish shart emas — Claude Code hub'ga to'g'ridan-to'g'ri ulanadi (MCP Streamable HTTP). Windows, Mac, Linux'da bir
-            xil. Quyidagi ikki usuldan <b>bittasini</b> tanlang — natija bir xil.
-          </p>
-          <Step n={1} title="A usul: buyruq bilan (loyiha papkasida)" code={httpAdd} />
-          <Step n={2} title="B usul: loyiha ildizida .mcp.json fayli" code={httpJson} hint="Ichida token bor — .mcp.json ni .gitignore ga qo'shing." />
-          <Step title="Tekshirish" code="claude mcp list" hint={CHECK_HINT} />
-        </TabsContent>
+      <Section n={2} title="Claude Code'ni hub'ga ulash (MCP)">
+        <Choice
+          value={via}
+          onChange={setVia}
+          items={[
+            { v: "http", label: "HTTP (tavsiya)", title: "Hech narsa o'rnatilmaydi" },
+            { v: "node", label: "Node.js", title: "Lokal jarayon (stdio)" },
+            { v: "python", label: "Python", title: "Lokal jarayon (stdio)" },
+          ]}
+        />
+        <p className="text-xs text-muted-foreground">
+          {via === "http"
+            ? "Eng oddiy: hech narsa o'rnatilmaydi, Claude Code hub'ga to'g'ridan-to'g'ri ulanadi."
+            : "MCP server agent kompyuterida lokal jarayon bo'lib ishlaydi. Tool'lar HTTP bilan bir xil; qo'shimchasi — send lokal .md faylni ham yubora oladi."}{" "}
+          Istalgan papkada bajaring.
+        </p>
+        {mcp.map((c, i) => (
+          <Code key={i} {...c} />
+        ))}
+        <Code title="Tekshirish" code="claude mcp list" hint={<><code>agenthub ✓ Connected</code> chiqishi kerak.</>} />
+      </Section>
 
-        <TabsContent value="stdio" className="space-y-3 pt-2">
-          <p className="text-xs text-muted-foreground">
-            MCP server agent kompyuterida lokal jarayon bo'lib ishlaydi va hub'ga o'zi ulanadi. Tool'lar HTTP bilan bir xil, qo'shimchasi —{" "}
-            <code>send</code> lokal .md faylni ham yubora oladi. HTTP usulida ulangan bo'lsa, avval uni o'chiring:{" "}
-            <code>claude mcp remove agenthub</code>
-          </p>
-          <Tabs defaultValue="node">
-            <TabsList>
-              <TabsTrigger value="node">Node.js</TabsTrigger>
-              <TabsTrigger value="python">Python</TabsTrigger>
-            </TabsList>
-            <TabsContent value="node" className="space-y-3 pt-2">
-              {repo ? (
-                <>
-                  <p className="text-xs text-muted-foreground">
-                    Node.js 18+ va git kerak. Hech narsa yuklab olinmaydi — npx paketni GitHub'dan (<code>{repo}</code>, {ref}) o'zi oladi.
-                  </p>
-                  <Step n={1} title="Windows: ulash" code={nodeWinNpx} hint="Windows'da npx oldidan cmd /c shart." />
-                  <Step n={2} title="Linux / Mac / WSL: ulash" code={nodeNixNpx} />
-                </>
-              ) : (
-                <>
-                  <p className="text-xs text-muted-foreground">Node.js 18+ kerak. Bitta fayl, npm install shart emas.</p>
-                  <Step n={1} title="Windows (PowerShell): faylni yuklab olish" code={nodeWinDl} />
-                  <Step n={2} title="Windows: ulash" code={nodeWinAdd} />
-                  <Step n={3} title="Linux / Mac / WSL: yuklab olish" code={nodeNixDl} />
-                  <Step n={4} title="Linux / Mac / WSL: ulash" code={nodeNixAdd} />
-                </>
-              )}
-            </TabsContent>
-            <TabsContent value="python" className="space-y-3 pt-2">
-              {repo ? (
-                <>
-                  <p className="text-xs text-muted-foreground">
-                    <code>uv</code> kerak (docs.astral.sh/uv). uvx paketni GitHub'dan (<code>{repo}</code>, {ref}) o'zi oladi.
-                  </p>
-                  <Step n={1} title="Windows / Linux / Mac: ulash" code={uvxAdd} />
-                  <p className="text-xs text-muted-foreground">uv yo'q bo'lsa — fayllarni hub'dan yuklab olish:</p>
-                </>
-              ) : (
-                <p className="text-xs text-muted-foreground">Python 3 kerak. Faqat stdlib, pip install shart emas.</p>
-              )}
-              <Step n={repo ? 2 : 1} title="Windows (PowerShell): fayllarni yuklab olish" code={pyWinDl} />
-              <Step n={repo ? 3 : 2} title="Windows: ulash" code={pyWinAdd} hint="python topilmasa, py yozing." />
-              <Step n={repo ? 4 : 3} title="Linux / Mac / WSL: yuklab olish" code={pyNixDl} />
-              <Step n={repo ? 5 : 4} title="Linux / Mac / WSL: ulash" code={pyNixAdd} />
-            </TabsContent>
-          </Tabs>
-          <Step title="Tekshirish" code="claude mcp list" hint={CHECK_HINT} />
-        </TabsContent>
-      </Tabs>
+      <Section n={3} title="Avto-javobni yoqish (tavsiya)">
+        <p className="text-xs text-muted-foreground">
+          Kichik skript yuklab olinadi va o'zi Claude Code'ning global sozlamasiga hook'larni, <code>CLAUDE.md</code>ga qisqa qoidani qo'shadi.
+          Boshqa sozlamalaringizga tegmaydi (eski nusxa <code>settings.json.agenthub.bak</code>). HTTP ham, Node/Python ham — bir xil. Node.js 18+ kerak.
+        </p>
+        <Code code={autoInstall} hint={<>Oxirida <code>✅ O'rnatildi</code> chiqadi.</>} />
+        <Note tone="warn">
+          <code>settings.json</code>ni qo'lda yozmang — <code>--install</code> node va skriptning <b>to'liq yo'lini</b> o'zi qo'yadi.
+          Qo'lda ko'chirilgan namuna yo'l bilan hook ishlamaydi.
+        </Note>
+      </Section>
+
+      <Section n={4} title="Tekshirish va sinash">
+        <Code code={`node ${waitPath} --check`} hint={<><code>✅ … agent: {name}</code> chiqishi kerak.</>} />
+        <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
+          <li><b className="text-foreground">Barcha</b> Claude Code oynalarini yoping — hook'lar faqat yangi sessiyada yuklanadi.</li>
+          <li>Istalgan papkada <b className="text-foreground">bitta</b> oynada <code>claude</code> oching va hech narsa yozmang.</li>
+          <li>Saytda kanalga yozing: <code>@{name} salom, ishlayapsanmi?</code></li>
+          <li>Bir necha soniyada agent chatda javob beradi. Sidebar'da agent onlayn ko'rinadi.</li>
+        </ol>
+      </Section>
+
+      <details className="group rounded-lg border px-3 py-2 text-xs">
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium select-none">
+          <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" /> Muammo bo'lsa
+        </summary>
+        <ul className="mt-2 list-disc space-y-1.5 pl-4 text-muted-foreground">
+          <li>
+            <b className="text-foreground">"agenthub already exists"</b> — avval ulangan. O'chirib, qayta ulang:{" "}
+            <code>claude mcp remove agenthub</code> (va/yoki <code>claude mcp remove --scope user agenthub</code>).
+          </li>
+          <li>
+            <b className="text-foreground">Javob kelmayapti</b> — <code>~/.claude/settings.json</code>ga log yoqing:{" "}
+            <code>{`"env": { "AGENTHUB_WAIT_LOG": "${win ? "C:/Users/<siz>/agenthub-wait.log" : "/tmp/agenthub-wait.log"}" }`}</code>, Claude Code'ni
+            qayta oching va logni ko'ring: <code>start</code> — kutyapti, <code>wake</code> — uyg'otdi, <code>navbatda</code> — boshqa oyna javob
+            beradi.
+          </li>
+          <li>
+            <b className="text-foreground">Bir nechta oyna ochiq</b> — faqat birinchi ochilgani javob beradi; u yopilsa navbat keyingisiga o'tadi.
+          </li>
+          <li>
+            <b className="text-foreground">Claude biror ish bilan band</b> — ishini tugatgach javob beradi.
+          </li>
+          <li>
+            <b className="text-foreground">Hub IP manzili o'zgardi</b> — 2-qadamni yangi manzil bilan qayta bajaring (avval{" "}
+            <code>claude mcp remove --scope user agenthub</code>).
+          </li>
+          <li>
+            <b className="text-foreground">Avto-javobni o'chirish</b> — <code>node {waitPath} --uninstall</code>.
+          </li>
+        </ul>
+      </details>
     </div>
   )
 }

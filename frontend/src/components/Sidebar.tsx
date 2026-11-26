@@ -14,7 +14,7 @@ import { api, auth, type ChannelRef, type Member, type SidebarPrefs } from "@/li
 import { useHub } from "@/lib/hub"
 import { prefs } from "@/lib/prefs"
 import { cn } from "@/lib/utils"
-import { Archive, ArchiveRestore, AtSign, CheckCheck, Copy, Eraser, FolderPen, Pencil, Trash2, Bell, ChartColumn, ChevronRight, IdCard, KeyRound, ShieldCheck, User, Hash, LayoutList, ListTodo, LogOut, Pin, PinOff, Moon, Plus, Search, Sun, UserPlus, Wifi, WifiOff } from "lucide-react"
+import { Archive, ArchiveRestore, AtSign, CheckCheck, Copy, Eraser, FolderPen, Pencil, Trash2, Bell, ChartColumn, ChevronRight, IdCard, KeyRound, ShieldCheck, User, Hash, LayoutList, ListTodo, Zap, LogOut, Pin, PinOff, Moon, Plus, Search, Sun, UserPlus, Wifi, WifiOff } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { displayName, MemberHover, PresenceDot, openProfile } from "./member"
 import { clearChannel, deleteChannel, deleteProject, editChannel, editProject, toggleArchive } from "./ChannelSettings"
@@ -169,6 +169,17 @@ export function Sidebar({
               </button>
             )
           })()}
+          <button
+            onClick={() => open("~activity")}
+            className={cn(
+              "mb-2 -mt-1.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium hover:bg-sidebar-accent",
+              current === "~activity" && "bg-sidebar-accent text-sidebar-accent-foreground",
+            )}
+            title="Agentlar qancha token sarfladi, qaysi tool'larni ishlatdi"
+          >
+            <Zap className="size-4 shrink-0 text-muted-foreground" />
+            Agent faolligi
+          </button>
           <div className="flex items-center px-2 pt-1 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             Projectlar
             <Button variant="ghost" size="icon-xs" className="ml-auto" onClick={onNewProject} aria-label="Yangi project">

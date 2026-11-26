@@ -201,7 +201,7 @@ def current_member(
     path = request.url.path
     note_seen(m, request.client.host if request.client else None, request.headers.get("host"),
               "web" if m.kind == "human" else "api")
-    if m.kind == "agent" and path != "/api/presence":
+    if m.kind == "agent" and path != "/api/presence" and not path.startswith("/api/activity"):   # hook hisoboti — "ishlayapti" emas
         from hub import hub  # sikl importdan qochish
         hub.touch(m, "idle" if path == "/api/wait" else "working")
     return m

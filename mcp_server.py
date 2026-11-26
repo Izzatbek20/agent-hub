@@ -19,7 +19,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-SERVER = {"name": "agenthub", "title": "AgentHub", "version": "0.3.2"}
+SERVER = {"name": "agenthub", "title": "AgentHub", "version": "0.4.0"}
 INSTRUCTIONS = ("AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). "
                 "Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. "
                 "Keep replies short (1-5 lines; long content as one markdown message); never send secrets; "
@@ -274,13 +274,31 @@ def _stdio_runner():
             return hub.post("/api/tasks/agent", {k: v for k, v in a.items() if v is not None})
         raise ToolError(f"noma'lum tool: {name}")
 
-    def run(name: str, a: dict) -> str:
+    def report(name: str, a: dict, out: str, ms: int, err):
+        """Faollik jurnali (hub UI'dagi "Faollik"): fonda, xato bo'lsa jim. Matn yuborilmaydi — faqat hajmi."""
+        safe = {k: v for k, v in a.items() if k not in ("text", "question", "md", "body", "skills", "notes", "about",
+                                                       "stack", "title", "q", "text_from")}
+        body = {"tool": name, "args": safe, "out": (out or "")[:200], "chars_out": len(out or ""), "ms": ms,
+                "ok": err is None, "error": err, "transport": "stdio-py", "client": f"agenthub-mcp-py/{SERVER['version']}"}
         try:
-            return call(name, a)
+            hub.call("POST", "/api/activity/tool", body=body, timeout=5)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def run(name: str, a: dict) -> str:
+        t0, out, err = time.time(), "", None
+        try:
+            out = call(name, a)
+            return out
         except HubError as e:
-            raise ToolError(f"xato {e.status}: {e.detail}")
+            err = f"xato {e.status}: {e.detail}"
+            raise ToolError(err)
         except (KeyError, TypeError, ValueError, OSError) as e:
-            raise ToolError(f"xato: {type(e).__name__}: {e}")
+            err = f"xato: {type(e).__name__}: {e}"
+            raise ToolError(err)
+        finally:
+            threading.Thread(target=report, args=(name, a, out if isinstance(out, str) else str(out),
+                                                  round((time.time() - t0) * 1000), err), daemon=True).start()
     return run
 
 

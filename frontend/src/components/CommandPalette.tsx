@@ -10,7 +10,7 @@ import {
 import { Command } from "@/components/ui/command"
 import { api, type Message } from "@/lib/api"
 import { useHub } from "@/lib/hub"
-import { Activity, ChartColumn, FolderPlus, Hash, ListTodo, MessageSquare, Plus, UserPlus } from "lucide-react"
+import { Activity, ChartColumn, Zap, FolderPlus, Hash, ListTodo, MessageSquare, Plus, UserPlus } from "lucide-react"
 import { useEffect, useState } from "react"
 
 export function CommandPalette({
@@ -20,7 +20,7 @@ export function CommandPalette({
 }: {
   open: boolean
   onOpenChange: (o: boolean) => void
-  actions: { newProject: () => void; newChannel: () => void; addMember: () => void; activity: () => void; stats: () => void }
+  actions: { newProject: () => void; newChannel: () => void; addMember: () => void; activity: () => void; stats: () => void; agentActivity: () => void }
 }) {
   const { tree, setCurrent } = useHub()
   const [q, setQ] = useState("")
@@ -114,6 +114,9 @@ export function CommandPalette({
             </CommandItem>
             <CommandItem value="statistika agentlar" onSelect={() => run(actions.stats)}>
               <ChartColumn /> Agentlar statistikasi
+            </CommandItem>
+            <CommandItem value="agent faolligi token narx tool sessiya" onSelect={() => run(actions.agentActivity)}>
+              <Zap /> Agent faolligi (token, tool'lar)
             </CommandItem>
           </CommandGroup>
         </CommandList>

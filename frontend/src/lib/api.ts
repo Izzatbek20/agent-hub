@@ -290,6 +290,11 @@ export const api = {
     req<{ root_id: number; conversation_id: number | null; messages: Message[] }>("GET", `/api/messages/${id}/thread`),
   archiveChannel: (addr: string, archived: boolean) => req<ChannelRef>("POST", `${ch(addr)}/archive`, { archived }),
   stats: (days: number) => req<Stats>("GET", `/api/stats?days=${days}`),
+  activitySummary: (f: ActivityFilter) => req<ActivitySummary>("GET", `/api/activity/summary?${qs(f)}`),
+  activitySessions: (f: ActivityFilter) => req<{ items: ActivitySession[] }>("GET", `/api/activity/sessions?${qs(f)}`),
+  activityFeed: (f: ActivityFilter & { kind?: string; session?: string; turn?: number; before?: number; limit?: number }) =>
+    req<{ items: ActivityRow[] }>("GET", `/api/activity/feed?${qs(f)}`),
+  activityMessages: (ids: number[]) => req<Record<string, MsgUsage>>("GET", `/api/activity/messages?ids=${ids.join(",")}`),
   editMessage: (id: number, body: string) => req<Message>("PATCH", `/api/messages/${id}`, { body }),
   deleteMessage: (id: number) => req<{ deleted: number }>("DELETE", `/api/messages/${id}`),
   deleteMessages: (addr: string, ids: number[]) => req<{ deleted: number }>("POST", `${ch(addr)}/messages/delete`, { ids }),
@@ -370,6 +375,7 @@ export type WsPayload =
   | { t: "alert"; op: "mark"; ids: number[]; read: boolean; unread: number }
   | { t: "alert"; op: "delete"; ids: number[]; unread: number }
   | { t: "pong" }
+  | { t: "activity"; op: "turn"; msg_ids: number[] }
 
 export function connectWs(onMsg: (p: WsPayload) => void, onState: (up: boolean) => void): () => void {
   let ws: WebSocket | null = null
@@ -411,4 +417,107 @@ export function connectWs(onMsg: (p: WsPayload) => void, onState: (up: boolean) 
     window.clearInterval(ping)
     ws?.close()
   }
+}
+
+
+// ------------------------------------------------------------------ agent faolligi (token, tool'lar, sessiyalar)
+function qs(o: object) {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== null && v !== "") q.set(k, String(v))
+  return q.toString()
+}
+
+export interface ActivityFilter {
+  days?: number
+  agent?: string
+  project?: string
+}
+
+export interface ActivityTotals {
+  turns: number
+  wakes: number
+  tool_calls: number
+  replies: number
+  errors: number
+  input: number
+  cache_write: number
+  cache_read: number
+  output: number
+  thinking: number
+  tokens: number
+  cost_usd: number
+  tool_est_tokens: number
+  sessions: number
+  turn_ms: number
+}
+
+export interface ActivitySummary {
+  days: number
+  total: ActivityTotals
+  cache_hit: number
+  reply_s: { avg: number | null; median: number | null; n: number }
+  by_day: (ActivityTotals & { day: string })[]
+  agents: (ActivityTotals & { name: string; owner: string | null; last_at: string | null; state: PresenceState })[]
+  tools: { tool: string; calls: number; errors: number; chars_out: number; est_tokens: number; avg_ms: number | null; p90_ms: number | null }[]
+  turn_tools: { tool: string; calls: number }[]
+  channels: (ActivityTotals & { chan: string })[]
+  models: { model: string; turns: number; tokens: number; cost_usd: number }[]
+  askers: { name: string; wakes: number }[]
+  transports: Record<string, number>
+}
+
+export interface ActivitySession extends ActivityTotals {
+  session_id: string
+  agent: string | null
+  first: string
+  last: string
+  started: string | null
+  ended: string | null
+  cwd: string | null
+}
+
+export interface ActivityRow {
+  id: number
+  kind: "tool" | "turn" | "wake" | "session"
+  ts: string
+  agent: string | null
+  session_id: string | null
+  turn_id: number | null
+  tool: string | null
+  transport: string | null
+  client: string | null
+  chan: string | null
+  msg_id: number | null
+  ok: boolean
+  error: string | null
+  ms: number | null
+  data: Record<string, any>
+  chars_in?: number
+  chars_out?: number
+  est_tokens?: number
+  model?: string | null
+  requests?: number
+  input?: number
+  cache_write?: number
+  cache_read?: number
+  output?: number
+  thinking?: number
+  tokens?: number
+  cost_usd?: number | null
+}
+
+export interface MsgUsage {
+  tool_ms: number | null
+  transport: string | null
+  turn_id?: number
+  tokens?: number
+  output?: number
+  cache_read?: number
+  cost_usd?: number | null
+  ms?: number
+  model?: string | null
+  trigger?: "wake" | "user"
+  reply_s?: number | null
+  tools?: number
+  shared?: number
 }

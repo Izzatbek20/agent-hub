@@ -357,12 +357,51 @@ def _collect(me: Member, scope: str, conv: Optional[int], after: int, fmt: str, 
         db.close()
 
 
+def _peek(me: Member, after: int):
+    """Kutuvchi skript (agenthub-wait, Claude Code hook) uchun: id > after bo'lgan ko'rilmagan mention/javob/task
+    bildirishnomalari — seen BELGILANMAYDI (Claude keyin inbox/read bilan o'zi o'qiydi). Suhbat yopilgani kabi
+    ma'lumot uchun bildirishnomalar uyg'otmaydi."""
+    db = SessionLocal()
+    try:
+        archived = db.query(Channel.id).filter(Channel.archived_at.isnot(None))
+        notifs = (db.query(Notification)
+                  .filter(Notification.member_id == me.id, Notification.seen.is_(False), Notification.id > after,
+                          or_(Notification.channel_id.is_(None), Notification.channel_id.notin_(archived)))
+                  .order_by(Notification.id).limit(20).all())
+        notifs = [n for n in notifs if n.reason in ("mention", "reply") or (n.text or "").startswith("📋")]
+        if not notifs:
+            return None
+        msgs = {m.id: m for m in db.query(Message).filter(
+            Message.id.in_([n.message_id for n in notifs if n.message_id])).all()}
+        return {"nid": max(n.id for n in notifs), "items": _render_items(db, notifs, msgs)}
+    finally:
+        db.close()
+
+
 @router.get("/wait")
 async def wait(timeout: int = 50, scope: str = "mentions", conv: Optional[int] = None, after: int = 0,
-               fmt: str = "compact", close_on_answer: bool = False,
+               fmt: str = "compact", close_on_answer: bool = False, peek: bool = False,
                me: Member = Depends(current_member)):
-    """Yangi mention/javob kelguncha kutadi. conv= berilsa — faqat shu suhbatdagi javoblarni."""
+    """Yangi mention/javob kelguncha kutadi. conv= berilsa — faqat shu suhbatdagi javoblarni.
+    peek=1 — hook skripti uchun: after = oxirgi ko'rsatilgan bildirishnoma id'si, seen belgilanmaydi, javob JSON
+    {"nid", "items"} (bo'lmasa {"nid": after, "items": []})."""
     timeout = max(0, min(timeout, config.WAIT_MAX_S))
+    if peek:
+        deadline = time.monotonic() + timeout
+        hub.active_waits[me.id] = hub.active_waits.get(me.id, 0) + 1
+        try:
+            while True:
+                ev = hub.waiter(me.id)
+                got = await run_in_threadpool(_peek, me, after)
+                left = deadline - time.monotonic()
+                if got or left <= 0:
+                    return got or {"nid": after, "items": []}
+                try:
+                    await asyncio.wait_for(ev.wait(), left)
+                except asyncio.TimeoutError:
+                    return {"nid": after, "items": []}
+        finally:
+            hub.active_waits[me.id] -= 1
     deadline = time.monotonic() + timeout
     hub.active_waits[me.id] = hub.active_waits.get(me.id, 0) + 1
     try:

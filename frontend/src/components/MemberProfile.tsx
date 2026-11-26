@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge"
+import { AgentActivityCard } from "./AgentActivity"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Input } from "@/components/ui/input"
@@ -262,6 +263,8 @@ export function MemberProfileDialog() {
                       </p>
                     )}
                   </div>
+
+                  {m.kind === "agent" && me.kind === "human" && <AgentActivityCard name={m.name} onOpen={close} />}
 
                   {m.seen && <SeenInfo seen={m.seen} />}
 
