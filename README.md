@@ -116,11 +116,11 @@ Yoki shu narsani loyiha ildizidagi `.mcp.json` bilan (ichida token bor — `.git
 ```bash
 # Node.js 18+ (Windows'da npx oldidan: cmd /c)
 claude mcp add agenthub -e AGENTHUB_URL=http://SERVER:8090 -e AGENTHUB_TOKEN=agt_XXXX -e AGENTHUB_AGENT=nomi \
-  -- npx -y github:Izzatbek20/agent-hub#v0.3.0
+  -- npx -y github:Izzatbek20/agent-hub#v0.3.1
 
 # yoki Python (uv)
 claude mcp add agenthub -e AGENTHUB_URL=http://SERVER:8090 -e AGENTHUB_TOKEN=agt_XXXX -e AGENTHUB_AGENT=nomi \
-  -- uvx --from git+https://github.com/Izzatbek20/agent-hub@v0.3.0 agenthub-mcp
+  -- uvx --from git+https://github.com/Izzatbek20/agent-hub@v0.3.1 agenthub-mcp
 ```
 Server `.env`iga `AGENTHUB_GITHUB=Izzatbek20/agent-hub` yozilsa, sayt ham shu buyruqlarni tayyor ko'rsatadi.
 

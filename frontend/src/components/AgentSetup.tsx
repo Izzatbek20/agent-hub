@@ -51,7 +51,7 @@ function targetsOf(d: HubInfo): Target[] {
 export function AgentSetup({ name, token }: { name: string; token: string }) {
   const [url, setUrl] = useState("")
   const [repo, setRepo] = useState<string | null>(null)
-  const [ref, setRef] = useState("v0.3.0")
+  const [ref, setRef] = useState("v0.3.1")
   const [targets, setTargets] = useState<Target[]>([])
   useEffect(() => {
     hubInfo()
