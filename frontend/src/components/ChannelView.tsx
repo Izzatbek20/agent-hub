@@ -1,7 +1,6 @@
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { api, type ChannelRef, type Message } from "@/lib/api"
-import { markChannelAlerts } from "@/lib/alerts"
 import { useHub } from "@/lib/hub"
 import { Activity, Archive, ArchiveRestore, Hash, Info, Menu, Trash2, X } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
@@ -76,14 +75,6 @@ export function ChannelView({
     document.addEventListener("visibilitychange", mark)
     return () => document.removeEventListener("visibilitychange", mark)
   }, [lastId, channel.addr, channel.id, markRead])
-
-  // kanal ochilganda/tab qaytganda — undagi bildirishnomalar (qo'ng'iroqcha) o'qilgan
-  useEffect(() => {
-    const mark = () => !document.hidden && markChannelAlerts(channel.id).catch(() => {})
-    mark()
-    document.addEventListener("visibilitychange", mark)
-    return () => document.removeEventListener("visibilitychange", mark)
-  }, [channel.id])
 
   const older = useCallback(() => loadOlder(channel.addr, channel.id), [loadOlder, channel.addr, channel.id])
 

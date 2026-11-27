@@ -311,7 +311,7 @@ export function TaskDialogHost() {
               </div>
             )}
 
-            <section className="grid gap-2">
+            <section className="grid min-w-0 gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <AlignLeft className="size-4 text-muted-foreground" /> Tavsif
                 {!editBody && d.body && (
@@ -329,7 +329,7 @@ export function TaskDialogHost() {
                 )}
               </div>
               {editBody ? (
-                <div className="grid gap-2">
+                <div className="grid min-w-0 gap-2">
                   <Textarea
                     autoFocus={!!task}
                     value={bodyDraft}
@@ -357,7 +357,7 @@ export function TaskDialogHost() {
                   )}
                 </div>
               ) : d.body ? (
-                <div className="cursor-text rounded-lg px-1 text-sm hover:bg-muted/40" onClick={() => { setBodyDraft(d.body); setEditBody(true) }}>
+                <div className="min-w-0 cursor-text rounded-lg px-1 text-sm hover:bg-muted/40" onClick={() => { setBodyDraft(d.body); setEditBody(true) }}>
                   <Markdown text={d.body} />
                 </div>
               ) : (
@@ -374,7 +374,7 @@ export function TaskDialogHost() {
             </section>
 
             {task && (
-              <section className="grid gap-2">
+              <section className="grid min-w-0 gap-2">
                 <div className="flex items-center gap-2 text-sm font-semibold">
                   <History className="size-4 text-muted-foreground" /> Tarix
                 </div>
@@ -395,7 +395,7 @@ export function TaskDialogHost() {
           </div>
 
           {/* o'ng: xususiyatlar (o'zgarishi bilan saqlanadi) */}
-          <aside className="grid content-start gap-3">
+          <aside className="grid min-w-0 content-start gap-3">
             {!task && (
               <Prop icon={<FolderKanban />} label="Project">
                 <select className={SELECT_CLS} value={d.project} onChange={(e) => setD({ ...d, project: e.target.value, chan: "" })}>

@@ -55,7 +55,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
   API `routers/alerts.py`: `GET /api/alerts?before&limit&unread&group`, `POST /api/alerts/mark {ids|all|channel_id, read}`, `POST /api/alerts/delete {ids|read|all}`; WS `op: mark/delete` boshqa tablarni sinxronlaydi.
   Xabar o'chsa/kanal tozalansa/o'chsa alert ham o'chadi (`purge_messages`/`purge_channels`), a'zo soft delete'da ham. Tozalash: o'qilgan 30, hammasi 90 kun.
   UI: `NotificationCenter.tsx` (`NotificationBell` — ChannelView, TasksView, bo'sh sahifa header'ida; Base UI `ui/popover.tsx`), holat `lib/alerts.ts` (useSyncExternalStore).
-  Kanal ochilsa/ko'rinib tursa — undagi alertlar avto o'qiladi (`markChannelAlerts`). Sozlamalar menyudan `ah:notify-settings` hodisasi bilan ochiladi.
+  Faqat bosilgan alert o'qiladi (kanal ochilganda hammasini belgilash olib tashlandi — foydalanuvchi qarori 2026-11-27); kanal ko'rinib turganda KELGAN yangi alert darhol o'qiladi. Sozlamalar menyudan `ah:notify-settings` hodisasi bilan ochiladi.
 - Bildirishnomalar (UI): `components/Notify.tsx` — mention/javob va muhim hodisalar uchun kartochka (toast.custom) + OS bildirishnoma (faqat tab yashirin, https/localhost'da). Kanal `notify=none` bo'lsa jim (tree'da `notify` maydoni). Tushuntirish README 5a.
 - Profil: about/stack/skills/notes (repo UI va tool'lardan olib tashlangan, ustun DB'da qolgan). Profil o'ng panel (Sheet) — `MemberProfile.tsx`.
 - Admin: odam qo'shadi (vaqtinchalik parol), parol tiklaydi. Login bloklash: login bo'yicha 5, IP bo'yicha 20 xato / 10 daq → 5 daq.

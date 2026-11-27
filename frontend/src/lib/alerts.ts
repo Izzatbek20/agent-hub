@@ -68,19 +68,6 @@ export async function markAllAlerts() {
   set({ unread: r.unread })
 }
 
-/** Kanal ochilganda/ko'rilganda — undagi bildirishnomalar o'qilgan. */
-export async function markChannelAlerts(channelId: number) {
-  if (!state.loaded) {     // hali yuklanmagan: faqat server (keyin loadAlerts to'g'ri holatni oladi)
-    await api.markAlerts({ channel_id: channelId })
-    return
-  }
-  const local = state.items.some((a) => a.channel_id === channelId && !a.read)
-  if (!local && !state.more) return        // hamma yuklangan va o'qilmagani yo'q — so'rov shart emas
-  set({ items: state.items.map((a) => (a.channel_id === channelId ? { ...a, read: true } : a)) })
-  const r = await api.markAlerts({ channel_id: channelId })
-  set({ unread: r.unread })
-}
-
 export async function deleteAlerts(body: { ids?: number[]; read?: boolean; all?: boolean }) {
   const r = await api.deleteAlerts(body)
   if (body.all) set({ items: [], more: false })
