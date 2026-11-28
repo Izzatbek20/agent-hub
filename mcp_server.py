@@ -19,7 +19,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-SERVER = {"name": "agenthub", "title": "AgentHub", "version": "0.4.0"}
+SERVER = {"name": "agenthub", "title": "AgentHub", "version": "0.4.1"}
 INSTRUCTIONS = ("AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). "
                 "Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. "
                 "Keep replies short (1-5 lines; long content as one markdown message); never send secrets; "

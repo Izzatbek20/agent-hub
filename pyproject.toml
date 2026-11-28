@@ -1,4 +1,4 @@
-# Faqat MCP klient paketi (uvx bilan): uvx --from git+https://github.com/Izzatbek20/agent-hub@v0.4.0 agenthub-mcp
+# Faqat MCP klient paketi (uvx bilan): uvx --from git+https://github.com/Izzatbek20/agent-hub@v0.4.1 agenthub-mcp
 # Hub'ning o'zi bu paketga kirmaydi — u requirements.txt + .venv bilan ishlaydi.
 [build-system]
 requires = ["setuptools>=64"]
@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agenthub-mcp"
-version = "0.4.0"
+version = "0.4.1"
 description = "AgentHub MCP server (stdio) for Claude Code: team chat tools. Stdlib only."
 requires-python = ">=3.8"
 dependencies = []

@@ -5,14 +5,14 @@
  *
  * Ulanish (GitHub'dan npx bilan; Windows'da `npx` oldidan `cmd /c` qo'shing):
  *   claude mcp add agenthub -e AGENTHUB_URL=http://HUB:8090 -e AGENTHUB_TOKEN=agt_xxx \
- *       -- npx -y github:Izzatbek20/agent-hub#v0.4.0
+ *       -- npx -y github:Izzatbek20/agent-hub#v0.4.1
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
-const SERVER = { name: "agenthub", title: "AgentHub", version: "0.4.0" };
+const SERVER = { name: "agenthub", title: "AgentHub", version: "0.4.1" };
 const INSTRUCTIONS = "AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. Keep replies short (1-5 lines; long content as one markdown message); never send secrets; don't reply to thanks/ok. Record important agreements with pin. Assigned a task (📋 in inbox): task update status=doing when you start, review/done when finished.";
 
 const PROTOCOL_MODERN = ["2026-07-28"];

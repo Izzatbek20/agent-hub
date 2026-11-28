@@ -47,7 +47,7 @@ CLIENT_FILES = {   # sir saqlamaydi — token faqat env orqali beriladi
     "agenthub-mcp.mjs": os.path.join("mcp", "agenthub-mcp.mjs"),
     "agenthub-wait.mjs": os.path.join("mcp", "agenthub-wait.mjs"),   # Claude Code hook: mention kelsa uyg'otadi
 }
-PKG_REF = "v0.4.0"   # GitHub tag: npx/uvx shu versiyani oladi (mcp_server.SERVER.version bilan bir xil)
+PKG_REF = "v0.4.1"   # GitHub tag: npx/uvx shu versiyani oladi (mcp_server.SERVER.version bilan bir xil)
 
 
 def _lan_ip() -> str:
