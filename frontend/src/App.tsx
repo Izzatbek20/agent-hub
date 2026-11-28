@@ -261,7 +261,7 @@ export default function App() {
       ) : (
         <Login onLogin={setMe} />
       )}
-      <Toaster theme={dark ? "dark" : "light"} position="top-right" richColors closeButton />
+      <Toaster theme={dark ? "dark" : "light"} position="bottom-right" richColors closeButton />
     </TooltipProvider>
   )
 }

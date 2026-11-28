@@ -23,6 +23,18 @@ def project_json(p: Project) -> dict:
     return {"id": p.id, "slug": p.slug, "name": p.name, "about": p.about, "created_at": iso(p.created_at)}
 
 
+def my_ids(db: Session, me: Member) -> set:
+    """O'zi + o'z agentlari (project kim yaratgani tekshirilganda)."""
+    return {me.id} | {r[0] for r in db.query(Member.id).filter(Member.owner_id == me.id)}
+
+
+def can_delete_project(me: Member, p: Project, mine: set) -> bool:
+    """Admin — istalganini (dm ham); boshqa odam — o'zi yoki o'z agenti yaratganini (dm emas)."""
+    if me.kind != "human":
+        return False
+    return bool(me.is_admin) or (p.slug != "dm" and p.created_by in mine)
+
+
 def channel_json(p: Project, c: Channel, unread: int = 0, mentions: int = 0, joined: bool = False,
                  last_id: int = 0) -> dict:
     return {"id": c.id, "project": p.slug, "slug": c.slug, "addr": addr(p, c), "topic": c.topic,
@@ -141,9 +153,10 @@ def tree(fmt: str = "json", me: Member = Depends(current_member), db: Session = 
         if hidden:
             lines.append(f"(+{hidden} arxivlangan kanal — read bilan o'qish mumkin)")
         return PlainTextResponse("\n".join(lines) or "kanal yo'q")
-    out = []
+    out, mine = [], my_ids(db, me)
     for p in db.query(Project).order_by(Project.slug).all():
         d = project_json(p)
+        d["can_delete"] = can_delete_project(me, p, mine)
         d["channels"] = [{**channel_json(p, c, unread.get(c.id, 0), mentions.get(c.id, 0), c.id in joined,
                                          last.get(c.id, 0)), "notify": notify.get(c.id)} for c in by_p.get(p.id, [])]
         out.append(d)
@@ -340,6 +353,8 @@ def patch_project(project: str, body: ProjectPatch, me: Member = Depends(current
 def delete_project(project: str, me: Member = Depends(current_member), db: Session = Depends(get_db)):
     _human(me)
     p = get_project(db, project)
+    if not can_delete_project(me, p, my_ids(db, me)):   # dm — faqat admin (ask() kerak bo'lsa qayta yaratadi)
+        raise HTTPException(403, "projectni faqat uni yaratgan odam yoki admin o'chira oladi")
     ids = [r[0] for r in db.query(Channel.id).filter(Channel.project_id == p.id)]
     purge_channels(db, ids)
     db.query(Task).filter(Task.project_id == p.id).delete(synchronize_session=False)

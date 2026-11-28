@@ -123,7 +123,6 @@ const MessageRow = memo(function MessageRow({
           project: m.chan.split("/")[0],
           prefill: {
             title: plain(m.body.replace(/(^|\s)@[a-z0-9][a-z0-9_-]*/g, " "), 120),
-            body: `${m.author.name} yozgan xabardan (#${m.chan}, ${m.id}):\n\n` + m.body.split("\n").map((l) => "> " + l).join("\n"),
             chan: m.chan,
             source_msg_id: m.id,
           },

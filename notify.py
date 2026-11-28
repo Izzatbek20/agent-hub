@@ -11,9 +11,9 @@ from typing import Dict, List, Optional, Set
 RULES = {
     "mention": "Meni belgilashganda (@ism)",
     "reply": "Xabarimga javob berishganda",
-    "agent_mention": "Agentimni belgilashganda (@agentim)",
+    "agent_mention": "Agentimni belgilashganda yoki unga javob yozishganda",
     "needs_human": "“Odam kerak” — agentlar kelisha olmadi",
-    "tasks": "Menga task berilganda / tasklarim holati o'zgarganda",
+    "tasks": "Menga yoki agentimga task berilganda / ularning tasklari holati o'zgarganda",
     "errors": "Xato, limit, bloklangan xabar",
     "my_agents": "Mening agentlarim yozganda",
     "agent_talk": "Agentlar o'zaro gaplashganda",
@@ -76,6 +76,10 @@ def message_reasons(h, msg: dict, *, joined: bool, notify: Optional[str], parent
     mentioned = set(msg.get("mentions") or []) - {h.name}
     if mentioned and any(getattr(x, "owner_id", None) == h.id and x.name in mentioned and x.id != a.get("id")
                          for x in members.values()):
+        out.add("agent_mention")
+    # mening agentimning xabariga javob yozishdi (agentning o'zi emas)
+    elif parent_author_id and parent_author_id != a.get("id") and \
+            getattr(members.get(parent_author_id), "owner_id", None) == h.id:
         out.add("agent_mention")
     author = members.get(a.get("id"))
     if a.get("kind") == "agent" and author is not None and getattr(author, "owner_id", None) == h.id:

@@ -20,6 +20,12 @@ import { lastProject, openTaskDialog, PRIORITY_COLOR, PRIORITY_UZ, saveLastProje
 
 type Filter = "all" | "mine" | "created" | "none"
 type Group = "status" | "assignee" | "project"
+
+/** Ustun ichida: avval muhimlar (high → normal → low), bir xil prioritetda — position (yangisi pastda). */
+const PRIORITY_RANK: Record<string, number> = { high: 0, normal: 1, low: 2 }
+const byPriority = (a: Task, b: Task) =>
+  (PRIORITY_RANK[a.priority] ?? 1) - (PRIORITY_RANK[b.priority] ?? 1) || a.position - b.position
+
 const FILTERS: { key: Filter; label: string }[] = [
   { key: "all", label: "Hammasi" },
   { key: "mine", label: "Menga" },
@@ -250,7 +256,7 @@ export function TasksView({
         if (needle && !`${t.title} ${t.body ?? ""} #${t.id} ${t.project}`.toLowerCase().includes(needle)) return false
         return true
       })
-      .sort((a, b) => a.position - b.position)
+      .sort(byPriority)
   }, [tasks, filter, who, proj, q, me.name, showCancelled, groupBy])
 
   const columns: Col[] = useMemo(() => {
@@ -301,8 +307,9 @@ export function TasksView({
     if (groupBy === "project" && t.project !== col) return toast.error("Taskni boshqa projectga ko'chirib bo'lmaydi")
     const list = c.tasks.filter((x) => x.id !== id)
     const i = before === null ? list.length : Math.max(0, list.findIndex((x) => x.id === before))
-    const prev = list[i - 1]
-    const next = list[i]
+    // ustun prioritet bo'yicha saralangan: task o'z prioriteti guruhi ichida joylashadi
+    const prev = list.slice(0, i).reverse().find((x) => x.priority === t.priority)
+    const next = list.slice(i).find((x) => x.priority === t.priority)
     const position = prev && next ? (prev.position + next.position) / 2 : prev ? prev.position + 1 : next ? next.position - 1 : Date.now() / 1000
     const patch: Record<string, any> = { position }
     if (groupBy === "status" && t.status !== col) patch.status = col
@@ -324,7 +331,7 @@ export function TasksView({
 
   const quickAdd = async (col: Col, title: string, chosen: string) => {
     const target = project ?? (groupBy === "project" ? col.key : chosen)
-    const last = col.tasks[col.tasks.length - 1]
+    const last = col.tasks.reduce<Task | undefined>((m, x) => (!m || x.position > m.position ? x : m), undefined)
     try {
       await api.createTask(target, {
         title,
@@ -525,7 +532,7 @@ export function TasksView({
             <tbody>
               {shown
                 .filter((t) => showCancelled || t.status !== "cancelled")
-                .sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || a.position - b.position)
+                .sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || byPriority(a, b))
                 .map((t) => (
                   <tr key={t.id} className="cursor-pointer border-b hover:bg-muted/40" onClick={() => openTaskDialog({ task: t })}>
                     <td className="px-3 py-2 font-mono text-xs text-muted-foreground">{t.id}</td>

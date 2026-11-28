@@ -41,6 +41,8 @@ export interface ProjectNode {
   slug: string
   name: string
   about: string | null
+  /** server hisoblaydi: admin — hammasi, boshqa odam — o'zi/agenti yaratgani */
+  can_delete?: boolean
   channels: ChannelRef[]
 }
 

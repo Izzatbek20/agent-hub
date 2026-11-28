@@ -9,6 +9,8 @@ export type MenuAct = {
   /** oldidan ajratuvchi chiziq */
   sep?: boolean
   hidden?: boolean
+  /** ko'rinadi, lekin bosib bo'lmaydi (masalan ruxsat yo'q) */
+  disabled?: boolean
 }
 
 /** Sichqonchaning o'ng tugmasi (telefonda uzoq bosish) bilan ochiladigan menyu. */
@@ -21,7 +23,7 @@ export function RightMenu({ acts, children }: { acts: MenuAct[]; children: React
         {list.map((a, i) => (
           <Fragment key={i}>
             {a.sep && i > 0 && <ContextMenuSeparator />}
-            <ContextMenuItem variant={a.danger ? "destructive" : "default"} onClick={a.run}>
+            <ContextMenuItem variant={a.danger ? "destructive" : "default"} disabled={a.disabled} onClick={a.run}>
               {a.icon} {a.label}
             </ContextMenuItem>
           </Fragment>

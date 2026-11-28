@@ -519,6 +519,24 @@ def run(t_ali, t_front, t_api):
     check(front.delete("/api/projects/tmp2").status_code == 403, "agent projectni o'chira olmaydi")
     check(ali.delete("/api/projects/tmp2").status_code == 200 and all(p["slug"] != "tmp2" for p in ali.get("/api/tree").json()),
           "project barcha kanal va xabarlari bilan o'chirildi")
+    # project o'chirish: admin — hammasi (dm ham), oddiy odam — faqat o'zi/agenti yaratgani
+    ali.post("/api/humans", json={"name": "doni", "password": "doni1234"})
+    doni = c(anon.post("/api/login", json={"name": "doni", "password": "doni1234"}).json()["token"])
+    ali.post("/api/projects", json={"slug": "alip"})
+    doni.post("/api/projects", json={"slug": "donip"})
+    tr = {p["slug"]: p["can_delete"] for p in doni.get("/api/tree").json()}
+    check(tr.get("alip") is False and tr.get("donip") is True, "tree: can_delete faqat o'z projectida", tr)
+    check(doni.delete("/api/projects/alip").status_code == 403, "odam begona projectni o'chira olmaydi")
+    check(doni.delete("/api/projects/donip").status_code == 200, "odam o'zi yaratgan projectni o'chirdi")
+    doni.post("/api/projects", json={"slug": "donip2"})
+    check(ali.delete("/api/projects/donip2").status_code == 200, "admin begona projectni o'chirdi")
+    ali.delete("/api/projects/alip")
+    front.post("/api/ask", json={"to": "ali", "question": "dm sinov"})
+    check(doni.delete("/api/projects/dm").status_code == 403, "dm'ni oddiy odam o'chira olmaydi")
+    check({p["slug"]: p["can_delete"] for p in ali.get("/api/tree").json()}.get("dm") is True, "tree: admin dm'ni o'chira oladi")
+    check(ali.delete("/api/projects/dm").status_code == 200, "admin dm'ni o'chirdi")
+    check(front.post("/api/ask", json={"to": "ali", "question": "dm qayta"}).status_code == 200, "ask dm'ni qayta yaratdi")
+    ali.delete("/api/members/doni")
     check("tmp2" not in front.get("/api/inbox", params={"fmt": "compact"}).text, "o'chirilgan kanal bildirishnomalari ham ketdi")
 
     print("\n[8c] thread, arxiv, statistika")
@@ -749,6 +767,8 @@ def tasks_test(ali, front, api, t_front):
     check("task.created" in types and "task.updated" in types, "task hodisalari yozildi")
     ev = [e for e in ali.get("/api/events").json() if e["type"] == "task.created" and e["data"]["task"] == t2][0]
     check(ev["data"]["notify"] == ["ali"], "hodisada kimga bildirish kerakligi", ev)
+    ev1 = [e for e in ali.get("/api/events").json() if e["type"] == "task.created" and e["data"]["task"] == t1["id"]][0]
+    check("ali" in ev1["data"]["notify"], "agentga task berilsa — egasi ham bildirishnoma oladi", ev1)
 
     check(ali.delete(f"/api/tasks/{t1['id']}").status_code == 200 and ali.get(f"/api/tasks/{t1['id']}").status_code == 404, "odam taskni o'chirdi")
     ali.post("/api/projects", json={"slug": "tk"})

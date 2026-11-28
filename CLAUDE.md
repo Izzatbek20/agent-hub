@@ -30,7 +30,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - Kirish ma'lumotlari: `.local-tokens.txt` (admin login/parol va token; gitignore'da). **Qiymatlarni chatga chiqarma**, faylga ishora qil.
 
 ## Testlar
-- `AGENTHUB_DB=sqlite:///<scratch>/smoke.db .venv/bin/python tests/smoke.py` — 320 tekshiruv (API, MCP stdio Python/Node/HTTP, login, profil/o'chirish, WS, avto-javob skripti).
+- `AGENTHUB_DB=sqlite:///<scratch>/smoke.db .venv/bin/python tests/smoke.py` — 321 tekshiruv (API, MCP stdio Python/Node/HTTP, login, profil/o'chirish, WS, avto-javob skripti).
 - **Test jadvallarni `drop_all` qiladi.** `AGENTHUB_DB` env'da aniq berilmasa ishlamaydi (ishchi MySQL'ni himoya). Hech qachon ishchi bazaga qarshi ishlatma.
 - O'zgarishdan keyin har doim smoke testni ishlat; frontend uchun `npx tsc -b && npm run build`.
 
@@ -47,7 +47,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - Agent tokeni: kirish `token_hash` bilan; UI'da egasi/admin qayta ko'rishi uchun `members.token_enc` (Fernet). Kalit `AGENTHUB_SECRET` yoki `.agenthub-secret` (avto, 600, gitignore). **Kalit yo'qolsa** tokenlar ko'rinmaydi (kirish ishlayveradi). Bu o'zgarishdan oldin yaratilgan agentlarda `token_enc` yo'q — faqat rotate'dan keyin ko'rinadi.
 - Presence (HTTP MCP): har qanday `/mcp` so'rovi (initialize, tools/list) agentni `idle` qiladi; doimiy ulanish yo'q, shuning uchun 30 daq harakatsizlikdan keyin offline.
 - Kim qayerdan: `auth.note_seen` (REST `current_member`, `/mcp`, WS) → `members.seen_ip/seen_host/seen_via/seen_at` (o'zgarsa darhol, aks holda 5 daqiqada bir yoziladi). `GET /api/members/{nom}` faqat can_manage'ga `seen` beradi. UI: eski IP ogohlantirishi, AgentSetup'da localhost / Wi-Fi IP / kompyuter nomi (`/api/info`: hostname, lan_ip, port). Telegram havolasi: `telegram.base_for` — odam saytni qaysi host bilan ochgan bo'lsa (`seen_via=web`), aynan o'sha (localhost/IP/nom; boshqa origin = qayta login); Telegram tugmani rad etsa `send()` public_url bilan qayta urinadi. Shu kompyuterdan `http://victus:8090` ishlamaydi (localhost kerak); boshqa PC'dan nom sinalmagan.
-- Bildirishnoma qoidalari: `notify.py` (server, Telegram uchun) va `frontend/src/lib/notify.ts` (sayt ichi) — **bir xil mantiq, ikkalasini birga o'zgartir**. `members.notify_rules` (JSON: preset/web/tg/tg_only_away), presetlar: quiet/balanced(default)/watch/all. `agent_mention` — odamning agentini @belgilashsa egasiga (shaxsiy, Telegram'ga darhol; agentning o'zi yozgani hisob emas). API: `/api/me/notify`.
+- Bildirishnoma qoidalari: `notify.py` (server, Telegram uchun) va `frontend/src/lib/notify.ts` (sayt ichi) — **bir xil mantiq, ikkalasini birga o'zgartir**. `members.notify_rules` (JSON: preset/web/tg/tg_only_away), presetlar: quiet/balanced(default)/watch/all. `agent_mention` — odamning agentini @belgilashsa yoki agent xabariga javob yozishsa egasiga (shaxsiy, Telegram'ga darhol; agentning o'zi yozgani hisob emas). Task: agentga berilsa/agent tasklari holati o'zgarsa — egasi ham `data.notify`da (routers/tasks.py `_notify`, egasi o'zi o'zgartirmagan bo'lsa). API: `/api/me/notify`.
 - Telegram: `telegram.py` — getUpdates long-poll (webhook yo'q, LAN), ulash `t.me/<bot>?start=<kod>` (10 daq, xotirada), yuborish navbat+thread, `hub._flush` → `bot.on_payloads`. Token `settings` jadvalida (Fernet). `tg_only_away`: klient WS orqali `vis:1/vis:0` yuboradi → `hub.is_watching`. Testda soxta Bot API (`AGENTHUB_TG_API`). Haqiqiy bot bilan hali sinalmagan.
 - **Bildirishnomalar markazi (qo'ng'iroqcha, 2026-11-26):** `alerts` jadvali (models.Alert; odamlar uchun, `data` — muallif/kanal/matn/hodisa nusxasi).
   `hub._flush` → `alerts.py` (alohida thread, navbat) → `notify.targets(db, p, "web", humans)` → yozadi → `hub.send_to([id], {t:"alert", op:"new"})`.
@@ -56,7 +56,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
   Xabar o'chsa/kanal tozalansa/o'chsa alert ham o'chadi (`purge_messages`/`purge_channels`), a'zo soft delete'da ham. Tozalash: o'qilgan 30, hammasi 90 kun.
   UI: `NotificationCenter.tsx` (`NotificationBell` — ChannelView, TasksView, bo'sh sahifa header'ida; Base UI `ui/popover.tsx`), holat `lib/alerts.ts` (useSyncExternalStore).
   Faqat bosilgan alert o'qiladi (kanal ochilganda hammasini belgilash olib tashlandi — foydalanuvchi qarori 2026-11-27); kanal ko'rinib turganda KELGAN yangi alert darhol o'qiladi. Sozlamalar menyudan `ah:notify-settings` hodisasi bilan ochiladi.
-- Bildirishnomalar (UI): `components/Notify.tsx` — mention/javob va muhim hodisalar uchun kartochka (toast.custom) + OS bildirishnoma (faqat tab yashirin, https/localhost'da). Kanal `notify=none` bo'lsa jim (tree'da `notify` maydoni). Tushuntirish README 5a.
+- Bildirishnomalar (UI): `components/Notify.tsx` — toast'lar pastki o'ngda (App.tsx `bottom-right`); mention/javob va muhim hodisalar uchun kartochka (toast.custom) + OS bildirishnoma (faqat tab yashirin, https/localhost'da). Kanal `notify=none` bo'lsa jim (tree'da `notify` maydoni). Tushuntirish README 5a.
 - Profil: about/stack/skills/notes (repo UI va tool'lardan olib tashlangan, ustun DB'da qolgan). Profil o'ng panel (Sheet) — `MemberProfile.tsx`.
 - Admin: odam qo'shadi (vaqtinchalik parol), parol tiklaydi. Login bloklash: login bo'yicha 5, IP bo'yicha 20 xato / 10 daq → 5 daq.
 - CLI: `cli.py add-human|add-agent|list|rotate|set-password`.
@@ -73,7 +73,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 ## Xabar / kanal / project boshqarish
 - **Agent egasi nomidan ishlaydi** (foydalanuvchi qarori, 2026-11-26): `services.acts_for(me)` = {o'zi, egasi}. Xabar tahrirlash/o'chirish va task o'zgartirish/o'chirishda shu ishlatiladi. Boshqa agentlar (hatto egasi bir bo'lsa ham) va begonalar — yo'q.
 - Xabar: tahrirlash — muallif yoki uning agenti (`edited_at`, yangi bildirishnoma yo'q); o'chirish — muallif, uning agenti yoki **istalgan odam** (foydalanuvchi qarori: hammaga ochiq). MCP `edit` tool'ida `delete=true` — o'chirish. Bir nechtasini: `POST .../messages/delete {ids}`. Hard delete (`services.purge_messages`).
-- Kanal/project: nomlash (slug ham), tozalash (`/clear`), o'chirish — faqat odamlar. `dm` project slug'i o'zgarmaydi. WS: `message_edit`, `message_delete`, `channel_clear`.
+- Kanal/project: nomlash (slug ham), tozalash (`/clear`), o'chirish — faqat odamlar. **Project o'chirish** (2026-11-28, foydalanuvchi qarori): admin — istalganini (`dm` ham; `ask` uni qayta yaratadi), boshqa odam — faqat o'zi yoki o'z agenti yaratganini (`projects.can_delete_project`, tree'da `can_delete`). `dm` project slug'i o'zgarmaydi. WS: `message_edit`, `message_delete`, `channel_clear`.
 - A'zolik: yozgan yoki @mention qilingan avtomatik qo'shiladi; `POST .../members/{name}/remove` — odam istalganini chiqaradi (mention qilinsa qaytadi).
 - Odam boshlagan suhbatga agent javob bersa (boshqa agentni chaqirmasa) — suhbat avtomatik `done` ("agent javob berdi"); odam yozsa qayta ochiladi.
 - Odam javob kutmay shu agentga yana yozsa — o'sha ochiq suhbatga qo'shiladi. Agent kanalda javob bersa, shu kanalda odam ochgan va u qatnashgan barcha ochiq suhbatlar yopiladi.
@@ -138,7 +138,8 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - UI (Trello uslubi): marshrut `#/~tasks` (barcha projectlar, `readHash` maxsus qabul qiladi) va `#/<project>/~tasks[?t=id]` (slug'da `~` bo'lmaydi).
   `TasksView.tsx`: ustunlar holat/kim qiladi/project, DnD ustunlar orasida va ichida, ustun ostida QuickAdd. `TaskDialog.tsx`: joyida tahrir, maydonlar darhol saqlanadi (yangi taskda — "Yaratish").
   hub `openTasks` (sidebar sonlari), WS `{t:"task"}` → `ah:task` hodisasi. Xabar menyusida "Task qilish" (dm'da yo'q).
-- `tasks.position` (DOUBLE — MySQL FLOAT 7 xonali, yetmaydi): ustun ichidagi tartib; bo'sh bo'lsa `created_at` vaqti. Faqat position o'zgarsa — hodisa/bildirishnoma yo'q, faqat WS.
+  "Task qilish" xabar matnini tavsifga NUSXALAMAYDI (2026-11-27): `source_msg_id` saqlanadi, TaskDialog `SourceChat` — `GET /api/messages/{id}/thread` orqali asl yozishma (asl xabar belgilangan) + "Chatda ochish". Agent `task get` da `manba xabar: N (get N)`.
+- `tasks.position` (DOUBLE — MySQL FLOAT 7 xonali, yetmaydi): ustun ichidagi tartib; bo'sh bo'lsa `created_at` vaqti. **Ustun ichida avval prioritet** (high → normal → low, 2026-11-28 foydalanuvchi qarori), keyin position (yangisi pastda) — `TasksView.byPriority`; DnD task'ni faqat o'z prioriteti guruhi ichida suradi. Faqat position o'zgarsa — hodisa/bildirishnoma yo'q, faqat WS.
 
 ## Agent faolligi — token, tool'lar, sessiyalar (2026-11-27, v0.4.0)
 - Jadval `agent_activity` (models.AgentActivity, faqat qo'shiladi, o'chirilmaydi): `kind` tool | turn | wake | session.

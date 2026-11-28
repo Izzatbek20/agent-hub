@@ -178,6 +178,8 @@ export function EditHost() {
 /** Kanal ma'lumoti panelidagi "Sozlamalar" bo'limi. */
 export function ChannelSettings({ info }: { info: ChannelInfo }) {
   const proj = { slug: info.project, name: info.project_name, about: info.project_about }
+  const { tree } = useHub()
+  const canDelete = tree.find((p) => p.slug === info.project)?.can_delete
   return (
     <div>
       <div className="mb-2 text-sm font-semibold">Sozlamalar</div>
@@ -197,7 +199,7 @@ export function ChannelSettings({ info }: { info: ChannelInfo }) {
         <Button size="sm" variant="outline" className="justify-start text-red-600 dark:text-red-400" onClick={() => deleteChannel(info)}>
           <Trash2 /> Kanalni o'chirish
         </Button>
-        {info.project !== "dm" && (
+        {canDelete && (
           <Button size="sm" variant="ghost" className="col-span-2 justify-start text-red-600 dark:text-red-400" onClick={() => deleteProject(proj)}>
             <Trash2 /> Butun projectni o'chirish
           </Button>

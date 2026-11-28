@@ -4,17 +4,18 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { api, type Kind, type Task, type TaskInput, type TaskPriority, type TaskStatus } from "@/lib/api"
+import { api, type Kind, type Message, type Task, type TaskInput, type TaskPriority, type TaskStatus } from "@/lib/api"
 import { eventText, STATUS_UZ } from "@/lib/events"
-import { ago, fullDate } from "@/lib/format"
+import { ago, dayLabel, fullDate, hhmm } from "@/lib/format"
 import { useHub } from "@/lib/hub"
 import { cn } from "@/lib/utils"
-import { AlignLeft, CalendarClock, Copy, Flag, FolderKanban, Hash, History, ListTodo, MessageSquare, PenLine, Trash2, User, X } from "lucide-react"
+import { AlignLeft, CalendarClock, ExternalLink, MessagesSquare, Copy, Flag, FolderKanban, Hash, History, ListTodo, PenLine, Trash2, User, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import { confirmAction } from "./Confirm"
 import { Markdown } from "./Markdown"
 import { displayName, MemberAvatar, MemberName } from "./member"
+import { MessageBody } from "./MessageBody"
 import { openChannel } from "./Notify"
 
 type Open = { project?: string | null; task?: Task; prefill?: TaskInput }
@@ -35,6 +36,83 @@ export const STATUS_CLS: Record<TaskStatus, string> = {
 
 export const SELECT_CLS =
   "h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 [&_option]:bg-popover [&_option]:text-popover-foreground"
+
+/** Task qaysi xabardan yaratilgan bo'lsa — o'sha yozishma (suhbat yoki javoblar zanjiri) va chatga o'tish. */
+function SourceChat({ msgId, onGo }: { msgId: number; onGo: () => void }) {
+  const { me } = useHub()
+  const [msgs, setMsgs] = useState<Message[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    setMsgs(null)
+    setError(null)
+    api
+      .thread(msgId)
+      .then((r) => setMsgs(r.messages))
+      .catch((e) => setError(/topilmadi/.test(e.message) ? "Bu xabar chatdan o'chirilgan." : e.message))
+  }, [msgId])
+
+  // asl xabarga aylantirish (uzun suhbatda)
+  useEffect(() => {
+    if (!msgs || !box.current) return
+    const el = box.current.querySelector<HTMLElement>(`[data-src="1"]`)
+    if (el) box.current.scrollTop = el.offsetTop - 8
+  }, [msgs])
+
+  const chan = msgs?.find((m) => m.id === msgId)?.chan ?? msgs?.[0]?.chan
+  const go = () => {
+    if (!chan) return
+    openChannel(chan, msgId)
+    onGo()
+  }
+
+  return (
+    <section className="grid min-w-0 gap-2">
+      <div className="flex items-center gap-2 text-sm font-semibold">
+        <MessagesSquare className="size-4 text-muted-foreground" /> Chatdagi yozishma
+        {chan && <span className="truncate text-xs font-normal text-muted-foreground">#{chan}</span>}
+        {chan && (
+          <Button size="xs" variant="secondary" className="ml-auto" onClick={go}>
+            <ExternalLink /> Chatda ochish
+          </Button>
+        )}
+      </div>
+      {error ? (
+        <div className="rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">{error}</div>
+      ) : !msgs ? (
+        <div className="rounded-lg bg-muted/40 px-3 py-2 text-sm text-muted-foreground">Yuklanmoqda…</div>
+      ) : (
+        <div ref={box} className="relative max-h-96 min-w-0 overflow-y-auto rounded-lg border">
+          {msgs.map((m, i) => {
+            const newDay = i === 0 || dayLabel(m.created_at) !== dayLabel(msgs[i - 1].created_at)
+            const src = m.id === msgId
+            return (
+              <div key={m.id} data-src={src ? "1" : undefined}>
+                {newDay && (
+                  <div className="px-3 pt-2 text-[11px] font-medium text-muted-foreground">{dayLabel(m.created_at)}</div>
+                )}
+                <div className={cn("flex gap-2.5 px-3 py-2", src && "bg-primary/[0.06] shadow-[inset_2px_0_0_var(--primary)]")}>
+                  <MemberAvatar name={m.author.name} kind={m.author.kind} size="sm" mine={m.author.name === me?.name} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className={cn("text-sm font-semibold", m.author.kind === "agent" && "text-agent")}>
+                        <MemberName name={m.author.name} />
+                      </span>
+                      <span className="text-xs text-muted-foreground">{hhmm(m.created_at)}</span>
+                      {src && <span className="text-[10px] font-medium text-primary">task shu xabardan</span>}
+                    </div>
+                    <MessageBody m={m} />
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
 
 /** Kim yozdi / kim qiladi — avatar bilan. */
 export function Who({ label, m, size = "sm" }: { label?: string; m: { name: string; kind: Kind } | null; size?: "sm" | "default" }) {
@@ -373,6 +451,10 @@ export function TaskDialogHost() {
               )}
             </section>
 
+            {(task?.source_msg_id ?? open.prefill?.source_msg_id) && (
+              <SourceChat msgId={(task?.source_msg_id ?? open.prefill?.source_msg_id)!} onGo={close} />
+            )}
+
             {task && (
               <section className="grid min-w-0 gap-2">
                 <div className="flex items-center gap-2 text-sm font-semibold">
@@ -492,19 +574,6 @@ export function TaskDialogHost() {
 
             {task ? (
               <div className="grid gap-1 border-t pt-3">
-                {task.source_msg_id && task.chan && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="justify-start"
-                    onClick={() => {
-                      openChannel(task.chan!, task.source_msg_id!)
-                      close()
-                    }}
-                  >
-                    <MessageSquare /> Manba xabar
-                  </Button>
-                )}
                 <Button
                   size="sm"
                   variant="ghost"

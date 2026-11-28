@@ -175,10 +175,14 @@ def _notify(db: Session, t: Task, me: Member, created: bool, old_assignee: Optio
         if m.kind == "agent":
             db.add(Notification(member_id=mid, reason="conv", text=text[:255]))
             wake.append(mid)
+            # agent egasi ham bilsin (o'zi o'zgartirgan bo'lmasa)
+            owner = members.get(m.owner_id) if m.owner_id else None
+            if owner and not owner.deleted_at and owner.id != me.id and owner.kind == "human":
+                humans.append(owner.name)
         else:
             humans.append(m.name)
     hub.queue(db, wake=wake)
-    return humans
+    return list(dict.fromkeys(humans))
 
 
 def _publish(db: Session, t: Task, me: Member, type_: str, data: dict):

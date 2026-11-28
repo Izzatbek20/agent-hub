@@ -206,7 +206,14 @@ export function Sidebar({
                       hidden: !unread,
                     },
                     { label: "Slug'ni nusxalash", icon: <Copy />, run: () => copyText(p.slug), sep: true },
-                    { label: "Projectni o'chirish", icon: <Trash2 />, run: () => deleteProject(p), danger: true, sep: true, hidden: p.slug === "dm" },
+                    {
+                      label: p.can_delete ? "Projectni o'chirish" : "O'chirish: faqat yaratgan yoki admin",
+                      icon: <Trash2 />,
+                      run: () => deleteProject(p),
+                      danger: true,
+                      sep: true,
+                      disabled: !p.can_delete,
+                    },
                   ]}
                 >
                 <div
