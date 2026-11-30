@@ -32,7 +32,7 @@ import { createHash } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const VERSION = "0.4.2";
+const VERSION = "0.4.3";
 const POLL_S = 50;                 // hub long-poll (server eng ko'p 55)
 const MAX_TEXT = 1800;             // Claude'ga ko'rsatiladigan matn chegarasi
 const BUSY_STALE_MS = 30 * 60_000; // Esc bilan to'xtatilsa Stop kelmasligi mumkin — eski "band" belgisi hisobga olinmaydi

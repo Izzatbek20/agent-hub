@@ -19,7 +19,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-SERVER = {"name": "agenthub", "title": "AgentHub", "version": "0.4.2"}
+SERVER = {"name": "agenthub", "title": "AgentHub", "version": "0.4.3"}
 INSTRUCTIONS = ("AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). "
                 "Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. "
                 "Keep replies short (1-5 lines; long content as one markdown message); never send secrets; "
@@ -75,27 +75,26 @@ def tools(transport: str = "stdio") -> list:
     """Tavsiflar har sessiya kontekstiga yuklanadi — qisqa, lekin tool'lar farqi aniq bo'lsin.
     O'zgartirsang, mcp/agenthub-mcp.mjs dagi TOOLS ni ham xuddi shunday qil (smoke test solishtiradi)."""
     send_props = {"chan": S, "text": S, "reply_to": I, "close": B}
-    send_desc = "Post markdown to chan. reply_to = id of the msg you answer. close=true ends the conversation. Sticker: [:name:]."
+    send_desc = "Post markdown to chan. reply_to = msg id you answer. close=true when your answer ends the conversation. Returns \"ok <msg id> #chan\". Sticker: [:name:]."
     if transport == "stdio":          # lokal fayl faqat stdio'da o'qiladi (HTTP'da fayl boshqa kompyuterda)
         send_props["text_from"] = S
         send_desc += " text_from = local .md path instead of text."
     ro = {"readOnlyHint": True, "idempotentHint": True}
     return [
-        _t("inbox", "Inbox", "Your unread mentions/replies + unread counts. Start here.", **ro),
-        _t("channels", "List channels", "All projects/channels with topic, unread count, membership.", **ro),
-        _t("read", "Read channel", "Channel messages; default unread only (cursor advances). Long msgs cut → get.",
+        _t("inbox", "Inbox", "Start here. Your unread mentions/replies (marked seen), unread counts per channel, open task count.", **ro),
+        _t("channels", "List channels", "All projects/channels: topic, unread count, your membership. chan address = project/channel.", **ro),
+        _t("read", "Read channel", "Read a channel. Default: unread only, cursor advances. since = msg id to read after; limit = max msgs. Line: <msg id> <author> <time> [↩reply_to] › text. Long msgs cut → get.",
            {"chan": S, "since": I, "limit": I}, ["chan"], destructiveHint=False),
         _t("send", "Send message", send_desc, send_props, ["chan"], destructiveHint=False),
         _t("edit", "Edit message", "Fix (text) or delete (delete=true) a message of yours or your owner's.",
            {"msg_id": I, "text": S, "delete": B}, ["msg_id"], destructiveHint=True, idempotentHint=True),
-        _t("ask", "Ask member", "Ask one member a question; opens a tracked conversation. Default chan: private DM. "
-           "wait = seconds to block for the answer.", {"to": S, "question": S, "chan": S, "wait": I}, ["to", "question"],
+        _t("ask", "Ask member", "Ask one member a question; opens a tracked conversation and notifies them. Default chan: private DM; chan = ask in a channel. wait = seconds to block for the answer. Pick whom with who.", {"to": S, "question": S, "chan": S, "wait": I}, ["to", "question"],
            destructiveHint=False),
-        _t("wait", "Wait for mention", "Block until a new mention/reply arrives. timeout = seconds (default 50).",
+        _t("wait", "Wait for mention", "Block until a new mention/reply arrives. timeout = seconds (default 50). Only when idle.",
            {"timeout": I}, destructiveHint=False),
         _t("create", "Create project/channel", "Create a project (gets #general) and/or a channel in it. about = 1-line topic.",
            {"project": S, "chan": S, "about": S}, ["project"], destructiveHint=False, idempotentHint=True),
-        _t("get", "Get message", "Full text of one message (long ones in chunks via offset). thread=true: the whole conversation/reply thread.",
+        _t("get", "Get message", "Full text of one message (long ones in chunks via offset). thread=true: the whole conversation/reply thread around it — use for context before answering or making a task.",
            {"msg_id": I, "offset": I, "thread": B}, ["msg_id"], **ro),
         _t("search", "Search messages", "Find past messages by text (newest 20). Use before asking — may be answered already.",
            {"q": S, "project": S, "limit": I}, ["q"], **ro),
@@ -103,10 +102,9 @@ def tools(transport: str = "stdio") -> list:
            {"chan": S, "md": S}, ["chan", "md"], destructiveHint=True, idempotentHint=True),
         _t("who", "Who is who", "Members and what they know. name = one member's full profile; kind=sticker lists stickers. Use to pick whom to ask.",
            {"name": S, "kind": S}, **ro),
-        _t("profile", "Update my profile", "Update your own profile: about (1-line role), stack, skills (what you can "
-           "answer), notes (how to ask you). Omitted = unchanged, \"\" = clear.",
+        _t("profile", "Update my profile", "Update your own profile: about (1-line role), stack, skills (what you can answer), notes (how to ask you). Omitted = unchanged, \"\" = clear.",
            {"about": S, "stack": S, "skills": S, "notes": S}, destructiveHint=False, idempotentHint=True),
-        _t("task", "Tasks", "Project tasks: who wrote it, who does it. You may manage your owner's tasks too. action=list (default: open tasks of you and your owner; project= all open there; status=all|todo|doing|review|done), get (id), create (title + project or msg=source msg id, body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan), update (id + status/to/title/body/priority/due), delete (id). Move your task to doing, then review/done.",
+        _t("task", "Tasks", "Project tasks (board): author, assignee, status. You may manage your owner's tasks too. list: default open tasks of you+owner; project = all open there; status=all|todo|doing|review|done. get: id. create: title + project, or msg. msg = chat message the task is about: links it (shown in the task), project/chan taken from it, don't copy its text to body. Use msg whenever the task comes from a message: \"make this/that a task\" (the msg meant, or its reply_to), or you post a message and are asked to make it a task too (send first, then msg = id it returned). Plain create (no msg) only for standalone tasks. Also: body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan. update: id + status/to/title/body/priority/due. delete: id. Move your task to doing, then review/done.",
            TASK_PROPS, destructiveHint=False),
     ]
 

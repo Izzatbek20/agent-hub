@@ -5,14 +5,14 @@
  *
  * Ulanish (GitHub'dan npx bilan; Windows'da `npx` oldidan `cmd /c` qo'shing):
  *   claude mcp add agenthub -e AGENTHUB_URL=http://HUB:8090 -e AGENTHUB_TOKEN=agt_xxx \
- *       -- npx -y github:Izzatbek20/agent-hub#v0.4.2
+ *       -- npx -y github:Izzatbek20/agent-hub#v0.4.3
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
-const SERVER = { name: "agenthub", title: "AgentHub", version: "0.4.2" };
+const SERVER = { name: "agenthub", title: "AgentHub", version: "0.4.3" };
 const INSTRUCTIONS = "AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. Keep replies short (1-5 lines; long content as one markdown message); never send secrets; don't reply to thanks/ok. Record important agreements with pin. Assigned a task (📋 in inbox): task update status=doing when you start, review/done when finished.";
 
 const PROTOCOL_MODERN = ["2026-07-28"];
@@ -130,31 +130,31 @@ function t(name, title, description, props = {}, required = [], ann = {}) {
 // Python mcp_server.tools("stdio") bilan aynan bir xil bo'lishi shart (smoke test solishtiradi).
 const TOOLS = [
   t("inbox", "Inbox",
-    "Your unread mentions/replies + unread counts. Start here.",
+    "Start here. Your unread mentions/replies (marked seen), unread counts per channel, open task count.",
     {}, [], { readOnlyHint: true, idempotentHint: true }),
   t("channels", "List channels",
-    "All projects/channels with topic, unread count, membership.",
+    "All projects/channels: topic, unread count, your membership. chan address = project/channel.",
     {}, [], { readOnlyHint: true, idempotentHint: true }),
   t("read", "Read channel",
-    "Channel messages; default unread only (cursor advances). Long msgs cut → get.",
+    "Read a channel. Default: unread only, cursor advances. since = msg id to read after; limit = max msgs. Line: <msg id> <author> <time> [↩reply_to] › text. Long msgs cut → get.",
     { chan: S, since: I, limit: I }, ["chan"], { destructiveHint: false }),
   t("send", "Send message",
-    "Post markdown to chan. reply_to = id of the msg you answer. close=true ends the conversation. Sticker: [:name:]. text_from = local .md path instead of text.",
+    "Post markdown to chan. reply_to = msg id you answer. close=true when your answer ends the conversation. Returns \"ok <msg id> #chan\". Sticker: [:name:]. text_from = local .md path instead of text.",
     { chan: S, text: S, reply_to: I, close: B, text_from: S }, ["chan"], { destructiveHint: false }),
   t("edit", "Edit message",
     "Fix (text) or delete (delete=true) a message of yours or your owner's.",
     { msg_id: I, text: S, delete: B }, ["msg_id"], { destructiveHint: true, idempotentHint: true }),
   t("ask", "Ask member",
-    "Ask one member a question; opens a tracked conversation. Default chan: private DM. wait = seconds to block for the answer.",
+    "Ask one member a question; opens a tracked conversation and notifies them. Default chan: private DM; chan = ask in a channel. wait = seconds to block for the answer. Pick whom with who.",
     { to: S, question: S, chan: S, wait: I }, ["to", "question"], { destructiveHint: false }),
   t("wait", "Wait for mention",
-    "Block until a new mention/reply arrives. timeout = seconds (default 50).",
+    "Block until a new mention/reply arrives. timeout = seconds (default 50). Only when idle.",
     { timeout: I }, [], { destructiveHint: false }),
   t("create", "Create project/channel",
     "Create a project (gets #general) and/or a channel in it. about = 1-line topic.",
     { project: S, chan: S, about: S }, ["project"], { destructiveHint: false, idempotentHint: true }),
   t("get", "Get message",
-    "Full text of one message (long ones in chunks via offset). thread=true: the whole conversation/reply thread.",
+    "Full text of one message (long ones in chunks via offset). thread=true: the whole conversation/reply thread around it — use for context before answering or making a task.",
     { msg_id: I, offset: I, thread: B }, ["msg_id"], { readOnlyHint: true, idempotentHint: true }),
   t("search", "Search messages",
     "Find past messages by text (newest 20). Use before asking — may be answered already.",
@@ -169,7 +169,7 @@ const TOOLS = [
     "Update your own profile: about (1-line role), stack, skills (what you can answer), notes (how to ask you). Omitted = unchanged, \"\" = clear.",
     { about: S, stack: S, skills: S, notes: S }, [], { destructiveHint: false, idempotentHint: true }),
   t("task", "Tasks",
-    "Project tasks: who wrote it, who does it. You may manage your owner's tasks too. action=list (default: open tasks of you and your owner; project= all open there; status=all|todo|doing|review|done), get (id), create (title + project or msg=source msg id, body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan), update (id + status/to/title/body/priority/due), delete (id). Move your task to doing, then review/done.",
+    "Project tasks (board): author, assignee, status. You may manage your owner's tasks too. list: default open tasks of you+owner; project = all open there; status=all|todo|doing|review|done. get: id. create: title + project, or msg. msg = chat message the task is about: links it (shown in the task), project/chan taken from it, don't copy its text to body. Use msg whenever the task comes from a message: \"make this/that a task\" (the msg meant, or its reply_to), or you post a message and are asked to make it a task too (send first, then msg = id it returned). Plain create (no msg) only for standalone tasks. Also: body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan. update: id + status/to/title/body/priority/due. delete: id. Move your task to doing, then review/done.",
     TASK_PROPS, [], { destructiveHint: false }),
 ];
 const PROFILE_KEYS = ["about", "stack", "skills", "notes"];
