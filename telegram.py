@@ -22,6 +22,7 @@ import urllib.request
 from typing import Optional
 
 import notify
+from stickers import to_text
 from db import SessionLocal
 
 log = logging.getLogger("agenthub.telegram")
@@ -80,6 +81,9 @@ def base_for(m) -> str:
         return public_url()
     host = (getattr(m, "seen_host", None) or "").strip()
     if host and getattr(m, "seen_via", None) == "web" and re.fullmatch(r"[\w.\-]+(:\d+)?|\[[0-9a-f:.]+\](:\d+)?", host):
+        # Telegram tugmada "localhost" va nuqtasiz nomlarni (victus) rad etadi, 127.0.0.1 ni qabul qiladi (sinalgan 2026-11-30).
+        # Shu kompyuterda Wi-Fi IP ishlamaydi (WSL), shuning uchun localhost → 127.0.0.1 (boshqa origin: bir marta login).
+        host = re.sub(r"^localhost(?=:|$)", "127.0.0.1", host)
         return f"http://{host}"
     return public_url()
 
@@ -91,7 +95,7 @@ def _public_variant(url: str) -> str:
 
 def _plain(md: str, n: int = 160) -> str:
     """Bir qatorli oddiy matn (yig'ma xabar va iqtibos uchun)."""
-    t = re.sub(r"```[\s\S]*?```", " [kod] ", md)
+    t = re.sub(r"```[\s\S]*?```", " [kod] ", to_text(md))
     t = re.sub(r"`([^`]*)`", r"\1", t)
     t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)
     t = re.sub(r"^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+", "", t, flags=re.M)
@@ -122,7 +126,7 @@ def _inline(t: str) -> str:
 
 def md_to_tg(md: str, limit: int = 1500) -> str:
     """Chat markdown'i → Telegram HTML (qalin, kursiv, kod, kod bloki, havola, ro'yxat). Uzun bo'lsa qirqiladi."""
-    src, cut = md.strip(), False
+    src, cut = to_text(md).strip(), False
     if len(src) > limit:
         src, cut = src[:limit].rstrip(), True
     if src.count("```") % 2:

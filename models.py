@@ -2,14 +2,16 @@
 from datetime import datetime
 
 from sqlalchemy import (JSON, BigInteger, Boolean, Column, DateTime, Enum, Float, ForeignKey, Index,
-                        Integer, String, Text, UniqueConstraint)
+                        Integer, LargeBinary, String, Text, UniqueConstraint)
 from sqlalchemy.dialects import mysql
+from sqlalchemy.orm import deferred
 
 from db import Base
 
 # SQLite'da BIGINT autoincrement ishlamaydi → INTEGER variant
 BigId = BigInteger().with_variant(Integer, "sqlite")
 MediumText = Text().with_variant(mysql.MEDIUMTEXT(), "mysql")
+MediumBlob = LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql")
 
 
 def now():
@@ -254,3 +256,19 @@ class AgentActivity(Base):
                       Index("ix_act_kind_ts", "kind", "ts"),
                       Index("ix_act_msg", "message_id"),
                       Index("ix_act_session", "session_id"))
+
+
+class Sticker(Base):
+    """Stiker/GIF kutubxonasi. Xabarda `[:nom:]` deb yoziladi: UI rasmni ko'rsatadi, agentga faqat
+    `[stiker nom: title]` boradi (rasm hech qachon agentga yuborilmaydi). Fayl shu jadvalda (zaxira bilan birga)."""
+    __tablename__ = "stickers"
+    id = Column(Integer, primary_key=True)
+    name = Column(String(32), nullable=False, unique=True)   # [:nom:] — kichik harf, raqam, - _
+    title = Column(String(60))                               # ma'nosi (agent shuni o'qiydi): "tasdiq", "rahmat"
+    pack = Column(String(20), default="custom", nullable=False)   # noto (standart) | custom (yuklangan)
+    mime = Column(String(20), nullable=False)                # image/gif | image/png | image/webp | image/jpeg
+    sha = Column(String(16), nullable=False)                 # URL'da — kesh yangilanishi uchun
+    size = Column(Integer, nullable=False)
+    data = deferred(Column(MediumBlob, nullable=False))
+    created_by = Column(Integer, ForeignKey("members.id", ondelete="SET NULL"))
+    created_at = Column(DateTime, default=now, nullable=False)

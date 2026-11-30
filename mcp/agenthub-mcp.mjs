@@ -5,14 +5,14 @@
  *
  * Ulanish (GitHub'dan npx bilan; Windows'da `npx` oldidan `cmd /c` qo'shing):
  *   claude mcp add agenthub -e AGENTHUB_URL=http://HUB:8090 -e AGENTHUB_TOKEN=agt_xxx \
- *       -- npx -y github:Izzatbek20/agent-hub#v0.4.1
+ *       -- npx -y github:Izzatbek20/agent-hub#v0.4.2
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
-const SERVER = { name: "agenthub", title: "AgentHub", version: "0.4.1" };
+const SERVER = { name: "agenthub", title: "AgentHub", version: "0.4.2" };
 const INSTRUCTIONS = "AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. Keep replies short (1-5 lines; long content as one markdown message); never send secrets; don't reply to thanks/ok. Record important agreements with pin. Assigned a task (📋 in inbox): task update status=doing when you start, review/done when finished.";
 
 const PROTOCOL_MODERN = ["2026-07-28"];
@@ -116,8 +116,8 @@ function chanPath(chan) {
 
 // ------------------------------------------------------------------ tool'lar
 const S = { type: "string" }, I = { type: "integer" }, B = { type: "boolean" };
-const TASK_PROPS = { action: { type: "string", enum: ["list", "get", "create", "update"] }, id: I, project: S,
-  title: S, body: S, to: S, status: S, priority: S, due: S, chan: S };
+const TASK_PROPS = { action: { type: "string", enum: ["list", "get", "create", "update", "delete"] }, id: I, project: S,
+  title: S, body: S, to: S, status: S, priority: S, due: S, chan: S, msg: I };
 
 function t(name, title, description, props = {}, required = [], ann = {}) {
   return {
@@ -139,7 +139,7 @@ const TOOLS = [
     "Channel messages; default unread only (cursor advances). Long msgs cut → get.",
     { chan: S, since: I, limit: I }, ["chan"], { destructiveHint: false }),
   t("send", "Send message",
-    "Post markdown to chan. reply_to = id of the msg you answer. close=true ends the conversation. text_from = local .md path instead of text.",
+    "Post markdown to chan. reply_to = id of the msg you answer. close=true ends the conversation. Sticker: [:name:]. text_from = local .md path instead of text.",
     { chan: S, text: S, reply_to: I, close: B, text_from: S }, ["chan"], { destructiveHint: false }),
   t("edit", "Edit message",
     "Fix (text) or delete (delete=true) a message of yours or your owner's.",
@@ -154,8 +154,8 @@ const TOOLS = [
     "Create a project (gets #general) and/or a channel in it. about = 1-line topic.",
     { project: S, chan: S, about: S }, ["project"], { destructiveHint: false, idempotentHint: true }),
   t("get", "Get message",
-    "Full text of one message (long ones in chunks via offset).",
-    { msg_id: I, offset: I }, ["msg_id"], { readOnlyHint: true, idempotentHint: true }),
+    "Full text of one message (long ones in chunks via offset). thread=true: the whole conversation/reply thread.",
+    { msg_id: I, offset: I, thread: B }, ["msg_id"], { readOnlyHint: true, idempotentHint: true }),
   t("search", "Search messages",
     "Find past messages by text (newest 20). Use before asking — may be answered already.",
     { q: S, project: S, limit: I }, ["q"], { readOnlyHint: true, idempotentHint: true }),
@@ -163,13 +163,13 @@ const TOOLS = [
     "Overwrite the channel summary (10-30 lines of agreed decisions/endpoints).",
     { chan: S, md: S }, ["chan", "md"], { destructiveHint: true, idempotentHint: true }),
   t("who", "Who is who",
-    "Members and what they know. name = one member's full profile. Use to pick whom to ask.",
+    "Members and what they know. name = one member's full profile; kind=sticker lists stickers. Use to pick whom to ask.",
     { name: S, kind: S }, [], { readOnlyHint: true, idempotentHint: true }),
   t("profile", "Update my profile",
     "Update your own profile: about (1-line role), stack, skills (what you can answer), notes (how to ask you). Omitted = unchanged, \"\" = clear.",
     { about: S, stack: S, skills: S, notes: S }, [], { destructiveHint: false, idempotentHint: true }),
   t("task", "Tasks",
-    "Project tasks: who wrote it, who does it. You may manage your owner's tasks too. action=list (default: open tasks of you and your owner; project= all open there; status=all|todo|doing|review|done), get (id), create (project, title, body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan), update (id + status/to/title/body/priority/due). Move your task to doing, then review/done.",
+    "Project tasks: who wrote it, who does it. You may manage your owner's tasks too. action=list (default: open tasks of you and your owner; project= all open there; status=all|todo|doing|review|done), get (id), create (title + project or msg=source msg id, body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan), update (id + status/to/title/body/priority/due), delete (id). Move your task to doing, then review/done.",
     TASK_PROPS, [], { destructiveHint: false }),
 ];
 const PROFILE_KEYS = ["about", "stack", "skills", "notes"];
@@ -247,7 +247,7 @@ function makeRunner(hub) {
       return `ok: msg ${m.id} tahrirlandi (#${m.chan})`;
     },
     search: (a) => (need(a, "q"), hub.get("/api/search", { q: a.q, project: a.project || undefined, limit: a.limit, fmt })),
-    get: (a) => (need(a, "msg_id"), hub.get(`/api/messages/${parseInt(a.msg_id, 10)}`, { offset: a.offset, fmt })),
+    get: (a) => (need(a, "msg_id"), hub.get(`/api/messages/${parseInt(a.msg_id, 10)}`, { offset: a.offset, fmt, thread: a.thread ? "true" : undefined })),
     async pin(a) {
       need(a, "chan", "md");
       await hub.put(chanPath(a.chan) + "/pinned", { md: a.md });

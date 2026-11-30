@@ -14,6 +14,7 @@ import {
   type WsPayload,
 } from "./api"
 import { alertsOnWs, loadAlerts } from "./alerts"
+import { stickersOnWs } from "./stickers"
 import { eventText } from "./events"
 import { eventWanted, messageReason, PHRASE, setRules } from "./notify"
 
@@ -138,6 +139,7 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
   // ---------------------------------------------------------------- real-time
   const onWs = useCallback(
     (p: WsPayload) => {
+      stickersOnWs(p)
       alertsOnWs(p, (cid) => {
         if (cid == null || document.hidden) return false
         const cur = state.current.tree.flatMap((pr) => pr.channels).find((c) => c.addr === state.current.current)

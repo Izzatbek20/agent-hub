@@ -1,6 +1,6 @@
 {
   "name": "agenthub-mcp",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "AgentHub MCP server (stdio) for Claude Code: team chat tools. No dependencies.",
   "type": "module",
   "bin": {

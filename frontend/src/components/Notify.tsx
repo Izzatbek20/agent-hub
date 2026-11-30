@@ -1,3 +1,4 @@
+import { stickerPlain } from "@/lib/stickers"
 // Ilova ichidagi bildirishnomalar (o'ng yuqorida chiqadigan kartochkalar) va brauzer (OS) bildirishnomalari.
 import { Button } from "@/components/ui/button"
 import type { HubEvent, Message, RuleKey } from "@/lib/api"
@@ -21,7 +22,7 @@ export const openTasks = (project: string | null, taskId?: number) => {
 
 /** Markdown belgilarini olib, qisqa oddiy matn qiladi (ko'rinish uchun). */
 export function plain(md: string, max = 220) {
-  const t = md
+  const t = stickerPlain(md)
     .replace(/```[\s\S]*?```/g, " [kod] ")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "[rasm]")

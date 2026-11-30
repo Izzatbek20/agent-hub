@@ -7,6 +7,7 @@
   python cli.py rotate insellapi-ai
   python cli.py save-token insellapi-ai   # eski tokenni UI'da ko'rinadigan qilish
   python cli.py set-password ali            # parolni so'raydi (bo'sh qoldirilsa — yaratadi)
+  python cli.py stickers-seed               # standart stikerlar (Noto Animated Emoji, internet kerak)
 """
 import argparse
 import getpass
@@ -41,6 +42,7 @@ def main(argv=None):
     sp = sub.add_parser("set-password", help="odamga parol o'rnatish")
     sp.add_argument("name")
     sp.add_argument("--generate", action="store_true", help="so'ramasdan vaqtinchalik parol yaratish")
+    sub.add_parser("stickers-seed", help="standart stikerlar to'plamini yuklab olish (internet kerak)")
     args = ap.parse_args(argv)
 
     added = init_schema()
@@ -50,6 +52,12 @@ def main(argv=None):
     from routers.events import create_member
     db = SessionLocal()
     try:
+        if args.cmd == "stickers-seed":
+            from routers.stickers import seed_noto
+            r = seed_noto(db)
+            print(f"qo'shildi: {len(r['added'])}, bor edi: {r['skipped']}"
+                  + (f", yuklanmadi: {', '.join(r['failed'])}" if r["failed"] else ""))
+            return
         if args.cmd == "add-human":
             m, token = create_member(db, args.name, "human", about=args.about, is_admin=args.admin)
             pw = generate_password()

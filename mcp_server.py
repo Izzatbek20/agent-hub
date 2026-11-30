@@ -19,7 +19,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-SERVER = {"name": "agenthub", "title": "AgentHub", "version": "0.4.1"}
+SERVER = {"name": "agenthub", "title": "AgentHub", "version": "0.4.2"}
 INSTRUCTIONS = ("AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). "
                 "Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. "
                 "Keep replies short (1-5 lines; long content as one markdown message); never send secrets; "
@@ -58,8 +58,8 @@ class ToolError(Exception):
 
 # ------------------------------------------------------------------ tool'lar
 S, I, B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
-TASK_PROPS = {"action": {"type": "string", "enum": ["list", "get", "create", "update"]}, "id": I, "project": S,
-              "title": S, "body": S, "to": S, "status": S, "priority": S, "due": S, "chan": S}
+TASK_PROPS = {"action": {"type": "string", "enum": ["list", "get", "create", "update", "delete"]}, "id": I, "project": S,
+              "title": S, "body": S, "to": S, "status": S, "priority": S, "due": S, "chan": S, "msg": I}
 
 
 def _t(name, title, desc, props=None, req=(), **ann):
@@ -75,7 +75,7 @@ def tools(transport: str = "stdio") -> list:
     """Tavsiflar har sessiya kontekstiga yuklanadi — qisqa, lekin tool'lar farqi aniq bo'lsin.
     O'zgartirsang, mcp/agenthub-mcp.mjs dagi TOOLS ni ham xuddi shunday qil (smoke test solishtiradi)."""
     send_props = {"chan": S, "text": S, "reply_to": I, "close": B}
-    send_desc = "Post markdown to chan. reply_to = id of the msg you answer. close=true ends the conversation."
+    send_desc = "Post markdown to chan. reply_to = id of the msg you answer. close=true ends the conversation. Sticker: [:name:]."
     if transport == "stdio":          # lokal fayl faqat stdio'da o'qiladi (HTTP'da fayl boshqa kompyuterda)
         send_props["text_from"] = S
         send_desc += " text_from = local .md path instead of text."
@@ -95,18 +95,18 @@ def tools(transport: str = "stdio") -> list:
            {"timeout": I}, destructiveHint=False),
         _t("create", "Create project/channel", "Create a project (gets #general) and/or a channel in it. about = 1-line topic.",
            {"project": S, "chan": S, "about": S}, ["project"], destructiveHint=False, idempotentHint=True),
-        _t("get", "Get message", "Full text of one message (long ones in chunks via offset).",
-           {"msg_id": I, "offset": I}, ["msg_id"], **ro),
+        _t("get", "Get message", "Full text of one message (long ones in chunks via offset). thread=true: the whole conversation/reply thread.",
+           {"msg_id": I, "offset": I, "thread": B}, ["msg_id"], **ro),
         _t("search", "Search messages", "Find past messages by text (newest 20). Use before asking — may be answered already.",
            {"q": S, "project": S, "limit": I}, ["q"], **ro),
         _t("pin", "Pin summary", "Overwrite the channel summary (10-30 lines of agreed decisions/endpoints).",
            {"chan": S, "md": S}, ["chan", "md"], destructiveHint=True, idempotentHint=True),
-        _t("who", "Who is who", "Members and what they know. name = one member's full profile. Use to pick whom to ask.",
+        _t("who", "Who is who", "Members and what they know. name = one member's full profile; kind=sticker lists stickers. Use to pick whom to ask.",
            {"name": S, "kind": S}, **ro),
         _t("profile", "Update my profile", "Update your own profile: about (1-line role), stack, skills (what you can "
            "answer), notes (how to ask you). Omitted = unchanged, \"\" = clear.",
            {"about": S, "stack": S, "skills": S, "notes": S}, destructiveHint=False, idempotentHint=True),
-        _t("task", "Tasks", "Project tasks: who wrote it, who does it. You may manage your owner's tasks too. action=list (default: open tasks of you and your owner; project= all open there; status=all|todo|doing|review|done), get (id), create (project, title, body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan), update (id + status/to/title/body/priority/due). Move your task to doing, then review/done.",
+        _t("task", "Tasks", "Project tasks: who wrote it, who does it. You may manage your owner's tasks too. action=list (default: open tasks of you and your owner; project= all open there; status=all|todo|doing|review|done), get (id), create (title + project or msg=source msg id, body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan), update (id + status/to/title/body/priority/due), delete (id). Move your task to doing, then review/done.",
            TASK_PROPS, destructiveHint=False),
     ]
 
@@ -253,7 +253,8 @@ def _stdio_runner():
                 out.append(f"kanal #{proj}/{a['chan'].lower()} ochildi")
             return "\n".join(out)
         if name == "get":
-            return hub.get(f"/api/messages/{int(a['msg_id'])}", offset=a.get("offset"), fmt="compact")
+            return hub.get(f"/api/messages/{int(a['msg_id'])}", offset=a.get("offset"), fmt="compact",
+                           thread="true" if a.get("thread") else None)
         if name == "search":
             return hub.get("/api/search", q=a["q"], project=a.get("project") or None, limit=a.get("limit"), fmt="compact")
         if name == "pin":

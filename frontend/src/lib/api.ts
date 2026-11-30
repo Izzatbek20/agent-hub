@@ -342,6 +342,43 @@ export const api = {
   deleteAlerts: (body: { ids?: number[]; read?: boolean; all?: boolean }) =>
     req<{ deleted: number; unread: number }>("POST", "/api/alerts/delete", body),
   rotateToken: (name: string) => req<{ name: string; token: string }>("POST", `/api/members/${encodeURIComponent(name)}/rotate-token`),
+  // stikerlar: fayl so'rov tanasining o'zi (multipart emas)
+  stickers: () => req<Sticker[]>("GET", "/api/stickers"),
+  uploadSticker: async (name: string, title: string, file: Blob) => {
+    const q = new URLSearchParams({ name, ...(title ? { title } : {}) })
+    const r = await fetch(`/api/stickers?${q}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${auth.get() ?? ""}`, "Content-Type": file.type || "application/octet-stream" },
+      body: file,
+    })
+    if (!r.ok) {
+      let msg = r.statusText
+      try {
+        const j = await r.json()
+        msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail)
+      } catch {
+        /* matn emas */
+      }
+      throw new ApiError(r.status, msg)
+    }
+    return (await r.json()) as Sticker
+  },
+  patchSticker: (name: string, title: string) => req<Sticker>("PATCH", `/api/stickers/${encodeURIComponent(name)}`, { title }),
+  deleteSticker: (name: string) => req<{ ok: boolean }>("DELETE", `/api/stickers/${encodeURIComponent(name)}`),
+  seedStickers: () => req<{ added: string[]; skipped: number; failed: string[] }>("POST", "/api/stickers/seed"),
+}
+
+/** Stiker: xabarda `[:nom:]`. Agent faqat nom va ma'nosini (title) ko'radi. */
+export interface Sticker {
+  name: string
+  title: string | null
+  pack: "noto" | "custom" | string
+  url: string
+  mime: string
+  size: number
+  created_by: string | null
+  created_at: string
+  can_edit: boolean
 }
 
 // ---------------------------------------------------------------- WebSocket
@@ -377,6 +414,7 @@ export type WsPayload =
   | { t: "alert"; op: "mark"; ids: number[]; read: boolean; unread: number }
   | { t: "alert"; op: "delete"; ids: number[]; unread: number }
   | { t: "pong" }
+  | { t: "stickers" }
   | { t: "activity"; op: "turn"; msg_ids: number[] }
 
 export function connectWs(onMsg: (p: WsPayload) => void, onState: (up: boolean) => void): () => void {

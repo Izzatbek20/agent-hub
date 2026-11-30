@@ -132,6 +132,9 @@ def whoami(me: Member = Depends(current_member), db: Session = Depends(get_db)):
 @router.get("/members")
 def list_members(fmt: str = "json", kind: Optional[str] = None,
                  me: Member = Depends(current_member), db: Session = Depends(get_db)):
+    if kind == "sticker":            # MCP who kind=sticker — stikerlar ro'yxati (alohida tool shart emas)
+        from routers.stickers import list_stickers
+        return list_stickers(fmt=fmt, me=me, db=db)
     members = members_map(db)
     live = sorted((m for m in members.values() if not m.deleted_at and (not kind or m.kind == kind)),
                   key=lambda x: (x.kind, x.name))

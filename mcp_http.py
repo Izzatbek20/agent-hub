@@ -125,7 +125,8 @@ async def run_tool(me: Member, name: str, a: dict) -> str:
             return "\n".join(out)
         if name == "get":
             return _text(await T(_sync, me, messages.get_message, msg_id=int(a["msg_id"]),
-                                 offset=int(a.get("offset") or 0), limit=config.GET_LIMIT, fmt="compact"))
+                                 offset=int(a.get("offset") or 0), limit=config.GET_LIMIT, fmt="compact",
+                                 thread=bool(a.get("thread"))))
         if name == "search":
             return _text(await T(_sync, me, messages.search, q=str(a["q"]), project=a.get("project") or None,
                                  limit=int(a.get("limit") or 20), fmt="compact"))

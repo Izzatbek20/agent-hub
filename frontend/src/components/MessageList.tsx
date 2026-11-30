@@ -1,3 +1,4 @@
+import { stickerPlain } from "@/lib/stickers"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
@@ -221,7 +222,7 @@ const MessageRow = memo(function MessageRow({
             {parent ? (
               <>
                 <span className="font-medium"><MemberName name={parent.author.name} /></span>
-                <span className="truncate">{parent.body.replace(/\s+/g, " ").slice(0, 90)}</span>
+                <span className="truncate">{stickerPlain(parent.body).replace(/\s+/g, " ").slice(0, 90)}</span>
               </>
             ) : (
               <span>#{m.reply_to}</span>
@@ -543,7 +544,7 @@ function ConvBlock({
                 {msgs.length - 1} ta javob
               </button>
               <span className="truncate text-muted-foreground">
-                · oxirgi: {lastMsg.author.name} {hhmm(lastMsg.created_at)} — {lastMsg.body.replace(/\s+/g, " ").slice(0, 80)}
+                · oxirgi: {lastMsg.author.name} {hhmm(lastMsg.created_at)} — {stickerPlain(lastMsg.body).replace(/\s+/g, " ").slice(0, 80)}
               </span>
               <button onClick={() => setOpen(true)} className="text-muted-foreground hover:text-foreground hover:underline">
                 shu yerda ko'rsatish

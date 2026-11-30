@@ -126,3 +126,4 @@ class TaskToolIn(BaseModel):
     priority: Optional[str] = None
     due: Optional[str] = None
     chan: Optional[str] = None
+    msg: Optional[int] = None                    # create: qaysi xabardan (project/kanal undan olinadi)

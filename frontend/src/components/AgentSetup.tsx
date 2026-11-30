@@ -86,7 +86,7 @@ type Via = "http" | "node" | "python"
 export function AgentSetup({ name, token }: { name: string; token: string }) {
   const [url, setUrl] = useState("")
   const [repo, setRepo] = useState<string | null>(null)
-  const [ref, setRef] = useState("v0.4.1")
+  const [ref, setRef] = useState("v0.4.2")
   const [targets, setTargets] = useState<Target[]>([])
   const [os, setOs] = useState<Os>(() => (/Win/i.test(navigator.platform || navigator.userAgent) ? "win" : "nix"))
   const [via, setVia] = useState<Via>("http")

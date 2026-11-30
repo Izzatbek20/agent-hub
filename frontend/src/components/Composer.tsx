@@ -9,6 +9,8 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Markdown } from "./Markdown"
 import { MemberName, PresenceDot } from "./member"
+import { StickerPicker } from "./StickerPicker"
+import { stickerPlain } from "@/lib/stickers"
 
 const MAX = 64 * 1024
 
@@ -149,14 +151,35 @@ export function Composer({
     })
   }
 
-  const send = async () => {
-    const body = text.trim()
+  /** Kursor turgan joyga qo'shish (emoji, stiker). */
+  const insertAtCaret = (add: string) => {
+    const el = ta.current
+    const start = el?.selectionStart ?? text.length
+    const end = el?.selectionEnd ?? text.length
+    const next = text.slice(0, start) + add + text.slice(end)
+    setText(next)
+    setTab("write")
+    const pos = start + add.length
+    requestAnimationFrame(() => {
+      ta.current?.focus()
+      ta.current?.setSelectionRange(pos, pos)
+    })
+  }
+
+  // stiker: yozish maydoni bo'sh bo'lsa — darhol alohida xabar (Telegram kabi), aks holda matnga qo'shiladi
+  const pickSticker = (name: string) => {
+    if (text.trim()) insertAtCaret(`[:${name}:]`)
+    else send(`[:${name}:]`)
+  }
+
+  const send = async (override?: string) => {
+    const body = (override ?? text).trim()
     if (!body || sending) return
     if (new Blob([body]).size > MAX) return toast.error("Xabar 64 KB dan katta")
     setSending(true)
     try {
       await api.send(addr, body, replyTo?.id)
-      setText("")
+      if (override === undefined) setText("")
       clearReply()
       setTab("write")
     } catch (e: any) {
@@ -193,13 +216,14 @@ export function Composer({
     }
   }
 
+
   return (
     <div className="border-t bg-background px-3 pt-2 pb-3 sm:px-4">
       {replyTo && !hideReplyBar && (
         <div className="mb-2 flex items-center gap-2 rounded-md bg-muted px-2 py-1 text-xs">
           <CornerUpLeft className="size-3.5 shrink-0" />
           <span className="font-medium"><MemberName name={replyTo.author.name} /></span>
-          <span className="truncate text-muted-foreground">{replyTo.body.replace(/\s+/g, " ").slice(0, 120)}</span>
+          <span className="truncate text-muted-foreground">{stickerPlain(replyTo.body).replace(/\s+/g, " ").slice(0, 120)}</span>
           <Button variant="ghost" size="icon-xs" className="ml-auto" onClick={clearReply} aria-label="Bekor qilish">
             <X />
           </Button>
@@ -277,7 +301,9 @@ export function Composer({
             {text.length > 4000 && (
               <span className="text-xs text-muted-foreground">{Math.round(new Blob([text]).size / 1024)} / 64 KB</span>
             )}
-            <Button size="sm" className="ml-auto" disabled={!text.trim() || sending} onClick={send}>
+            <div className="ml-auto" />
+            <StickerPicker onEmoji={insertAtCaret} onSticker={pickSticker} />
+            <Button size="sm" disabled={!text.trim() || sending} onClick={() => send()}>
               <SendHorizontal /> Yuborish
             </Button>
           </div>

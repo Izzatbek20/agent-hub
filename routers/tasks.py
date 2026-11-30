@@ -347,7 +347,7 @@ def delete_task(task_id: int, me: Member = Depends(current_member), db: Session 
 # ------------------------------------------------------------------ agentlar uchun `task` tool'i (bitta endpoint)
 @router.post("/tasks/agent")
 def task_tool(a: TaskToolIn, me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    """MCP `task` tool'i: action = list | get | create | update. Javob — ixcham matn."""
+    """MCP `task` tool'i: action = list | get | create | update | delete. Javob — ixcham matn."""
     act = (a.action or "list").strip().lower()
     if act == "list" and a.id:
         act = "get"
@@ -363,11 +363,29 @@ def task_tool(a: TaskToolIn, me: Member = Depends(current_member), db: Session =
             raise HTTPException(422, "id kerak")
         return get_task(a.id, fmt="compact", me=me, db=db)
     if act == "create":
-        if not a.project or not a.title:
-            raise HTTPException(422, "create uchun project va title kerak")
+        project, chan = a.project, a.chan
+        if a.msg:                       # xabardan task: project/kanal xabardan (UI "Task qilish" kabi, matn nusxalanmaydi)
+            m = db.get(Message, a.msg)
+            if not m:
+                raise HTTPException(404, f"xabar {a.msg} topilmadi")
+            ch = db.get(Channel, m.channel_id)
+            p = db.get(Project, ch.project_id)
+            if not project and p.slug == "dm":
+                raise HTTPException(422, "shaxsiy (dm) xabardan task: project bering")
+            project = project or p.slug
+            if not chan and project == p.slug:
+                chan = ch.slug
+        if not project or not a.title:
+            raise HTTPException(422, "create uchun title va project (yoki msg) kerak")
         body = TaskIn(title=a.title, body=a.body, assignee=a.to, priority=a.priority or "normal",
-                      status=a.status or "todo", due=a.due, chan=a.chan)
-        return create_task(a.project, body, fmt="compact", me=me, db=db)
+                      status=a.status or "todo", due=a.due, chan=chan, source_msg_id=a.msg)
+        return create_task(project, body, fmt="compact", me=me, db=db)
+    if act == "delete":
+        if not a.id:
+            raise HTTPException(422, "delete uchun id kerak")
+        title = _get(db, a.id).title
+        delete_task(a.id, me=me, db=db)
+        return PlainTextResponse(f"ok: task#{a.id} o'chirildi ({title})")
     if act == "update":
         if not a.id:
             raise HTTPException(422, "update uchun id kerak")
@@ -377,4 +395,4 @@ def task_tool(a: TaskToolIn, me: Member = Depends(current_member), db: Session =
         if not fields:
             raise HTTPException(422, "o'zgartirish uchun kamida bitta maydon: status, to, title, body, priority, due, chan")
         return patch_task(a.id, TaskPatch(**fields), fmt="compact", me=me, db=db)
-    raise HTTPException(422, "action: list | get | create | update")
+    raise HTTPException(422, "action: list | get | create | update | delete")

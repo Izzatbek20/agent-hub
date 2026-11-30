@@ -12,6 +12,7 @@ from hub import hub
 from models import (Alert, Channel, ChannelMember, Conversation, Event, Member, Message, Notification,
                     Project, Task)
 from security import limiter, scan_secret
+from stickers import is_light
 
 SLUG_RX = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 MENTION_RX = re.compile(r"(?<![\w@/`])@([a-z0-9][a-z0-9_-]{0,63})")
@@ -213,6 +214,10 @@ def post_message(db: Session, me: Member, project: Project, ch: Channel, body: s
             targets[m.id] = "mention"
     if parent and parent.author_id != me.id and parent.author_id not in targets:
         targets[parent.author_id] = "reply"
+    # faqat stiker/emoji ("👍", "[:ok:]") — agentlar uyg'otilmaydi, suhbat ochilmaydi/qayta ochilmaydi (token tejash)
+    light = is_light(body)
+    if light:
+        targets = {t: r for t, r in targets.items() if not (members.get(t) and members[t].kind == "agent")}
 
     # ---- suhbat va hop
     conv: Optional[Conversation] = None
@@ -248,7 +253,9 @@ def post_message(db: Session, me: Member, project: Project, ch: Channel, body: s
         hop = prev_hop + 1 if prev_hop is not None else 0
 
     conv_blocked = False
-    if conv and conv.status != "open":
+    if conv and conv.status != "open" and light:
+        conv_blocked = True            # yengil xabar yopiq suhbatni ochmaydi (faqat unga bog'lanadi)
+    elif conv and conv.status != "open":
         # odam yozsa — har doim qayta ochiladi; agent javobi faqat o'zi tugagan (odam to'xtatmagan) suhbatni ochadi
         if me.kind == "human" or (conv.status in ("done", "timeout") and not conv.closed_by):
             conv.status, conv.ended_at, conv.end_reason, conv.closed_by = "open", None, None, None
@@ -258,7 +265,7 @@ def post_message(db: Session, me: Member, project: Project, ch: Channel, body: s
             conv_blocked = True        # needs_human/failed: odam aralashmaguncha agentlar uyg'otilmaydi
     involves_agent = me.kind == "agent" or any(members[t].kind == "agent" for t in targets if t in members)
     new_conv = False
-    if not conv and targets and involves_agent:
+    if not conv and targets and involves_agent and not light:
         conv = Conversation(channel_id=ch.id, started_by=me.id, topic=_topic(body), status="open",
                             participants=[me.id], msg_count=0, started_at=datetime.utcnow(),
                             last_msg_at=datetime.utcnow())

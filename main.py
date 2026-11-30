@@ -13,7 +13,7 @@ from auth import member_by_token, note_seen
 from db import SessionLocal, init_schema
 from hub import hub
 from models import Member, Presence
-from routers import activity as activity_routes, alerts as alerts_routes, auth_routes, events, messages, notify_routes, projects, stats, tasks
+from routers import activity as activity_routes, alerts as alerts_routes, auth_routes, events, messages, notify_routes, projects, stats, stickers as sticker_routes, tasks
 from services import check_conversation_timeouts
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -29,6 +29,7 @@ app.include_router(stats.router)
 app.include_router(tasks.router)
 app.include_router(alerts_routes.router)
 app.include_router(activity_routes.router)
+app.include_router(sticker_routes.router)
 
 import mcp_http  # noqa: E402
 app.include_router(mcp_http.router)
@@ -47,7 +48,7 @@ CLIENT_FILES = {   # sir saqlamaydi — token faqat env orqali beriladi
     "agenthub-mcp.mjs": os.path.join("mcp", "agenthub-mcp.mjs"),
     "agenthub-wait.mjs": os.path.join("mcp", "agenthub-wait.mjs"),   # Claude Code hook: mention kelsa uyg'otadi
 }
-PKG_REF = "v0.4.1"   # GitHub tag: npx/uvx shu versiyani oladi (mcp_server.SERVER.version bilan bir xil)
+PKG_REF = "v0.4.2"   # GitHub tag: npx/uvx shu versiyani oladi (mcp_server.SERVER.version bilan bir xil)
 
 
 def _lan_ip() -> str:

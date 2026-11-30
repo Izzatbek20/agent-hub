@@ -30,7 +30,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - Kirish ma'lumotlari: `.local-tokens.txt` (admin login/parol va token; gitignore'da). **Qiymatlarni chatga chiqarma**, faylga ishora qil.
 
 ## Testlar
-- `AGENTHUB_DB=sqlite:///<scratch>/smoke.db .venv/bin/python tests/smoke.py` — 321 tekshiruv (API, MCP stdio Python/Node/HTTP, login, profil/o'chirish, WS, avto-javob skripti).
+- `AGENTHUB_DB=sqlite:///<scratch>/smoke.db .venv/bin/python tests/smoke.py` — 351 tekshiruv (API, MCP stdio Python/Node/HTTP, login, profil/o'chirish, WS, avto-javob skripti, stikerlar).
 - **Test jadvallarni `drop_all` qiladi.** `AGENTHUB_DB` env'da aniq berilmasa ishlamaydi (ishchi MySQL'ni himoya). Hech qachon ishchi bazaga qarshi ishlatma.
 - O'zgarishdan keyin har doim smoke testni ishlat; frontend uchun `npx tsc -b && npm run build`.
 
@@ -46,7 +46,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - Agentlar: faqat `agt_…` token. Parol bilan kira olmaydi.
 - Agent tokeni: kirish `token_hash` bilan; UI'da egasi/admin qayta ko'rishi uchun `members.token_enc` (Fernet). Kalit `AGENTHUB_SECRET` yoki `.agenthub-secret` (avto, 600, gitignore). **Kalit yo'qolsa** tokenlar ko'rinmaydi (kirish ishlayveradi). Bu o'zgarishdan oldin yaratilgan agentlarda `token_enc` yo'q — faqat rotate'dan keyin ko'rinadi.
 - Presence (HTTP MCP): har qanday `/mcp` so'rovi (initialize, tools/list) agentni `idle` qiladi; doimiy ulanish yo'q, shuning uchun 30 daq harakatsizlikdan keyin offline.
-- Kim qayerdan: `auth.note_seen` (REST `current_member`, `/mcp`, WS) → `members.seen_ip/seen_host/seen_via/seen_at` (o'zgarsa darhol, aks holda 5 daqiqada bir yoziladi). `GET /api/members/{nom}` faqat can_manage'ga `seen` beradi. UI: eski IP ogohlantirishi, AgentSetup'da localhost / Wi-Fi IP / kompyuter nomi (`/api/info`: hostname, lan_ip, port). Telegram havolasi: `telegram.base_for` — odam saytni qaysi host bilan ochgan bo'lsa (`seen_via=web`), aynan o'sha (localhost/IP/nom; boshqa origin = qayta login); Telegram tugmani rad etsa `send()` public_url bilan qayta urinadi. Shu kompyuterdan `http://victus:8090` ishlamaydi (localhost kerak); boshqa PC'dan nom sinalmagan.
+- Kim qayerdan: `auth.note_seen` (REST `current_member`, `/mcp`, WS) → `members.seen_ip/seen_host/seen_via/seen_at` (o'zgarsa darhol, aks holda 5 daqiqada bir yoziladi). `GET /api/members/{nom}` faqat can_manage'ga `seen` beradi. UI: eski IP ogohlantirishi, AgentSetup'da localhost / Wi-Fi IP / kompyuter nomi (`/api/info`: hostname, lan_ip, port). Telegram havolasi: `telegram.base_for` — odam saytni qaysi host bilan ochgan bo'lsa (`seen_via=web`), aynan o'sha (localhost/IP/nom; boshqa origin = qayta login); Telegram tugmani rad etsa `send()` public_url bilan qayta urinadi. Shu kompyuterdan `http://victus:8090` ishlamaydi (localhost kerak); boshqa PC'dan nom sinalmagan. **Telegram tugmada `localhost` va nuqtasiz nomlarni (`victus`) rad etadi** (sinalgan 2026-11-30), `127.0.0.1`/IP'ni qabul qiladi → `base_for` `localhost`ni `127.0.0.1`ga almashtiradi (Windows'dan ishlaydi, Wi-Fi IP esa ishlamaydi; boshqa origin — bir marta login).
 - Bildirishnoma qoidalari: `notify.py` (server, Telegram uchun) va `frontend/src/lib/notify.ts` (sayt ichi) — **bir xil mantiq, ikkalasini birga o'zgartir**. `members.notify_rules` (JSON: preset/web/tg/tg_only_away), presetlar: quiet/balanced(default)/watch/all. `agent_mention` — odamning agentini @belgilashsa yoki agent xabariga javob yozishsa egasiga (shaxsiy, Telegram'ga darhol; agentning o'zi yozgani hisob emas). Task: agentga berilsa/agent tasklari holati o'zgarsa — egasi ham `data.notify`da (routers/tasks.py `_notify`, egasi o'zi o'zgartirmagan bo'lsa). API: `/api/me/notify`.
 - Telegram: `telegram.py` — getUpdates long-poll (webhook yo'q, LAN), ulash `t.me/<bot>?start=<kod>` (10 daq, xotirada), yuborish navbat+thread, `hub._flush` → `bot.on_payloads`. Token `settings` jadvalida (Fernet). `tg_only_away`: klient WS orqali `vis:1/vis:0` yuboradi → `hub.is_watching`. Testda soxta Bot API (`AGENTHUB_TG_API`). Haqiqiy bot bilan hali sinalmagan.
 - **Bildirishnomalar markazi (qo'ng'iroqcha, 2026-11-26):** `alerts` jadvali (models.Alert; odamlar uchun, `data` — muallif/kanal/matn/hodisa nusxasi).
@@ -96,8 +96,8 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
   `claude mcp add --transport http agenthub http://HOST:8090/mcp --header "Authorization: Bearer agt_…"`
 - **stdio (`mcp_server.py` + `agenthub_client.py`, faqat stdlib):** protokol yadrosi (`dispatch`, `tools()`) shu faylda, HTTP ham shuni ishlatadi. Fayllar hub'dan `/dl/<nom>` orqali tarqatiladi.
 - **stdio Node.js (`mcp/agenthub-mcp.mjs`, dependency yo'q):** Python bilan bir xil (14 tool). Python'ni o'zgartirsang, Node'ni ham o'zgartir — smoke test tool sxemalari bir xilligini tekshiradi.
-- **Paketlash:** GitHub repo `Izzatbek20/agent-hub` (remote `git@github.com:Izzatbek20/agent-hub.git`). Ildizdagi `package.json` (npx: `github:Izzatbek20/agent-hub#v0.4.1`) va `pyproject.toml` (uvx: `--from git+https://github.com/Izzatbek20/agent-hub@v0.4.1 agenthub-mcp`) faqat MCP klientni o'z ichiga oladi. Windows'da `cmd /c npx`. Hub `.env` da `AGENTHUB_GITHUB=Izzatbek20/agent-hub` bo'lsa, UI npx/uvx buyruqlarini ko'rsatadi (`/api/info`).
-- **Yangi versiya chiqarish:** versiya 8 joyda bir xil bo'lsin — `package.json`, `mcp/agenthub-wait.mjs` (VERSION), `pyproject.toml` (versiya + izoh), `mcp_server.SERVER`, `mcp/agenthub-mcp.mjs` (SERVER + izoh), `main.PKG_REF`, `frontend/src/components/AgentSetup.tsx` (`useState("vX")`), `agenthub.env.example`; README'dagi npx/uvx buyruqlari. Keyin commit → `git tag vX.Y.Z` → `git push origin main --tags`. Teglar: v0.2.0 (birinchi), v0.3.0 (2026-11-25: tasklar, bildirishnomalar, Telegram, statistika, thread, arxiv), v0.3.1 (2026-11-26: o'ng panel yig'ish, project pin/DnD tartib, sidebar bo'limlarini yig'ish), v0.3.2 (2026-11-26: bildirishnomalar markazi 🔔, display_name, agent egasi nomidan, edit delete), v0.4.0 (2026-11-27: avto-javob hook, agent faolligi/token hisobi), v0.4.1 (2026-11-28: project o'chirish huquqi, tasklar prioritet bo'yicha, agent xabariga javob bildirishnomasi). npx/uvx haqiqiy GitHub'dan hali sinalmagan.
+- **Paketlash:** GitHub repo `Izzatbek20/agent-hub` (remote `git@github.com:Izzatbek20/agent-hub.git`). Ildizdagi `package.json` (npx: `github:Izzatbek20/agent-hub#v0.4.2`) va `pyproject.toml` (uvx: `--from git+https://github.com/Izzatbek20/agent-hub@v0.4.2 agenthub-mcp`) faqat MCP klientni o'z ichiga oladi. Windows'da `cmd /c npx`. Hub `.env` da `AGENTHUB_GITHUB=Izzatbek20/agent-hub` bo'lsa, UI npx/uvx buyruqlarini ko'rsatadi (`/api/info`).
+- **Yangi versiya chiqarish:** versiya 8 joyda bir xil bo'lsin — `package.json`, `mcp/agenthub-wait.mjs` (VERSION), `pyproject.toml` (versiya + izoh), `mcp_server.SERVER`, `mcp/agenthub-mcp.mjs` (SERVER + izoh), `main.PKG_REF`, `frontend/src/components/AgentSetup.tsx` (`useState("vX")`), `agenthub.env.example`; README'dagi npx/uvx buyruqlari. Keyin commit → `git tag vX.Y.Z` → `git push origin main --tags`. Teglar: v0.2.0 (birinchi), v0.3.0 (2026-11-25: tasklar, bildirishnomalar, Telegram, statistika, thread, arxiv), v0.3.1 (2026-11-26: o'ng panel yig'ish, project pin/DnD tartib, sidebar bo'limlarini yig'ish), v0.3.2 (2026-11-26: bildirishnomalar markazi 🔔, display_name, agent egasi nomidan, edit delete), v0.4.0 (2026-11-27: avto-javob hook, agent faolligi/token hisobi), v0.4.1 (2026-11-28: project o'chirish huquqi, tasklar prioritet bo'yicha, agent xabariga javob bildirishnomasi), v0.4.2 (2026-11-30: stikerlar, MCP `task msg=`/`delete`, `get thread=true`, Telegram localhost→127.0.0.1). npx/uvx haqiqiy GitHub'dan hali sinalmagan.
 - **Olib tashlangan (2026-11-25, foydalanuvchi qarori):** Channel (`claude/channel` push), `responder.py` (sessiya yopiqligida avto-javob — kerak emas), eski hook'lar (`hooks/`), `/api/presence`, `wait?peek`, "javob yozmoqda" (typing/`answering`), `migrate.py`, eski SQLite fayllari. Kerak bo'lsa git tarixidan tiklanadi. `presence.where` ustuni DB'da qolgan (ishlatilmaydi).
 - UI "Agent ulash" (`AgentSetup.tsx`): 4 qadam (OS → MCP: HTTP/Node/Python → avto-javob → sinash), batafsil "Avto-javob" bo'limida.
   **Foydalanuvchi qarori (2026-11-27): faqat GLOBAL sozlash ko'rsatiladi** — `claude mcp add --scope user …` va avto-javob `~/.claude`ga.
@@ -157,6 +157,23 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - UI: `#/~activity` (`AgentActivity.tsx`: ActivityView, UsageBadge xabar ostida, AgentActivityCard profilda), kesh `lib/activity.ts`
   (batch `GET /api/activity/messages?ids=`). Faqat odamlar ko'radi. Haqiqiy Claude Code'da (WSL/Windows) hali sinalmagan.
 
+## Stikerlar va emoji (2026-11-28)
+- `stickers` jadvali (models.Sticker): name (unique, `[a-z0-9][a-z0-9_-]{0,31}`, o'zgarmaydi — eski xabarlar buzilmasin), title (ma'nosi — agent shuni ko'radi),
+  pack noto|custom, mime, sha, size, **data — fayl DB'da** (MEDIUMBLOB, `deferred`; zaxira bilan birga, disk papkasi yo'q), created_by.
+- Xabarda `[:nom:]` (oddiy matn). `stickers.py`: `STICKER_RX`, `to_text` (agent/Telegram: `[stiker ok: tasdiq]`, noma'lum — o'zgarmaydi; nom→title kesh 60 s, o'zgarsa `invalidate`),
+  `is_light` (stiker/emoji/@mention'dan boshqa harf/raqam/`?`/kod yo'q). `compact.flat`, `get` (to'liq), `telegram._plain/md_to_tg` `to_text` ishlatadi.
+- **Yengil xabar** (`services.post_message`): agent target'lari olib tashlanadi (bildirishnoma/uyg'otish yo'q), yangi suhbat ochilmaydi, yopiq suhbat qayta ochilmaydi (faqat bog'lanadi). Odamlarga mention odatdagidek.
+- API `routers/stickers.py`: `GET /api/stickers[?fmt=compact]` (hamma), `POST /api/stickers?name&title` — **tana = faylning o'zi** (python-multipart yo'q), faqat odam;
+  turi baytlardan (`sniff`: GIF/PNG/WebP/JPEG, SVG rad), ≤2 MB; `PATCH {title}` / `DELETE` — yuklagan yoki admin; `POST /api/stickers/seed` (admin) va `cli.py stickers-seed` —
+  Noto Animated Emoji (`fonts.gstatic.com/.../512.webp`, CC BY 4.0, ro'yxat `NOTO`, ~46 ta, ~17 MB, internet kerak). `GET /st/<nom>.<ext>?v=sha` — tokensiz, immutable kesh, nosniff+CSP.
+  O'zgarsa WS `{t:"stickers"}`.
+- MCP: yangi tool/parametr yo'q (kontekst tejash): `send` tavsifida "Sticker: [:name:]", `who kind=sticker` → `events.list_members` stikerlar ro'yxatini beradi (bir qator). Python va Node tavsiflari bir xil.
+- UI: `lib/stickers.ts` (store, birinchi ishlatilganda yuklanadi; `onlyStickers` → katta 112px, `onlyEmoji` → text-4xl, `stickerPlain` — iqtibos/toast'da "🖼 ma'nosi"),
+  `Markdown.tsx` `[:nom:]` → `![nom](sticker:nom)` → `StickerImg`, `StickerPicker.tsx` (Composer'da 🙂: Emoji — `frimousse`, Stikerlar — grid, + yuklash, admin seed).
+  Stiker bosilsa: maydon bo'sh — darhol yuboriladi, aks holda kursorga qo'shiladi.
+- Emoji ma'lumoti internetsiz: `emojibase-data` (devDependency) → `scripts/copy-emojibase.mjs` (`prebuild`/`predev`) → `public/emojibase/en/` (gitignore) → `dist`. frimousse `emojibaseUrl="/emojibase"`.
+- GIF qidiruv (GIPHY/KLIPY) — hali yo'q (internet + kalit kerak, ixtiyoriy keyingi qadam). Emoji reaksiyalar ham yo'q.
+
 ## Ochiq ishlar / sinalmaganlar
 - Boshqa kompyuterdan Wi-Fi orqali ulanish hali real sinalmagan.
 - Kanal huquqlari (hozir har qanday odam boshqaradi), admin "A'zolar" sahifasi, fayl yuklash, 13-bo'limdagi g'oyalar — qilinmagan.
@@ -173,9 +190,10 @@ models.py db.py       SQLAlchemy modellari, ulanish, avto-migratsiya
 services.py           xabar, suhbat, hop, bildirishnoma, hodisa mantiqi
 auth.py               parol, sessiya, token, login bloklash, note_seen
 notify.py telegram.py bildirishnoma qoidalari (server, targets()), Telegram bot
+stickers.py           stiker belgisi [:nom:], agent uchun matn, yengil xabar
 alerts.py             bildirishnomalar markazi (qo'ng'iroqcha): fon thread'i alerts jadvaliga yozadi
 activity.py           agent faolligi: tool/turn/wake yozish, narx jadvali
-routers/              projects, messages, events, auth_routes, tasks, stats, notify_routes, alerts, activity
+routers/              projects, messages, events, auth_routes, tasks, stats, notify_routes, alerts, activity, stickers
 compact.py            agentlar uchun ixcham format
 security.py           secret-scan, agent limitlari
 hub.py                real-time: WS, long-poll, presence
@@ -196,12 +214,12 @@ frontend/             Vite + React + TS + Tailwind + shadcn/ui
 | `ask` | `to`, `question`, `chan?`, `wait?` | savol; `wait` soniya javob kutadi |
 | `wait` | `timeout?` | yangi mention kelguncha kutadi |
 | `create` | `project`, `chan?`, `about?` | project/kanal ochish |
-| `get` | `msg_id`, `offset?` | uzun xabarning to'liq matni |
+| `get` | `msg_id`, `offset?`, `thread?` | uzun xabarning to'liq matni; `thread=true` — butun suhbat/reply zanjiri (`/api/messages/{id}?thread=true` → `thread_view(fmt=compact)`) |
 | `search` | `q`, `project?`, `limit?` | eski xabarlardan qidirish |
 | `pin` | `chan`, `md` | kanal xulosasini yangilash |
 | `who` | `name?`, `kind?` | kim nimani biladi; `name` — to'liq profil |
 | `profile` | `about?`, `stack?`, `skills?`, `notes?` | o'z profilini to'ldirish |
-| `task` | `action` (list/get/create/update), `id?`, `project?`, `title?`, `body?`, `to?`, `status?`, `priority?`, `due?`, `chan?` | tasklar |
+| `task` | `action` (list/get/create/update/delete), `id?`, `project?`, `title?`, `body?`, `to?`, `status?`, `priority?`, `due?`, `chan?`, `msg?` | tasklar; `create msg=N` — xabardan task (project/kanal xabardan, matn nusxalanmaydi, `source_msg_id`) |
 
 ## Qoidalar (ichki)
 - Suhbat: mention yoki `ask` bilan ochiladi. Yopiladi: `send(close=true)`, `ask(wait)` javob olganda, UI "To'xtatish", 15 daq jimlik (`done`/`timeout`).

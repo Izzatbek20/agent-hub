@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Dict, Iterable, List, Optional
 
 import config
+from stickers import to_text
 
 
 def local(dt: datetime) -> datetime:
@@ -20,7 +21,7 @@ def who(m) -> str:
 
 def flat(body: str) -> str:
     """Ko'p qatorli markdown'ni bitta qatorga: bo'sh qatorlar tashlanadi, qolgani ' | ' bilan."""
-    lines = [ln.rstrip() for ln in (body or "").splitlines()]
+    lines = [ln.rstrip() for ln in to_text(body or "").splitlines()]
     return " | ".join(ln for ln in lines if ln.strip())
 
 

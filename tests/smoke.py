@@ -419,7 +419,7 @@ def run(t_ali, t_front, t_api):
 
     class _M:
         seen_host, seen_via = None, "web"
-    for host, via, want in (("victus:8090", "web", "http://victus:8090"), ("localhost:8090", "web", "http://localhost:8090"),
+    for host, via, want in (("victus:8090", "web", "http://victus:8090"), ("localhost:8090", "web", "http://127.0.0.1:8090"),
                             ("192.168.0.9:8090", "web", "http://192.168.0.9:8090"), ("victus:8090", "mcp", None),
                             (None, "web", None), ("bad/host", "web", None)):
         _M.seen_host, _M.seen_via = host, via
@@ -551,6 +551,9 @@ def run(t_ali, t_front, t_api):
     h3 = ali.post("/api/channels/th/general/messages", json={"body": "javobga javob", "reply_to": h2["id"]}).json()
     r = ali.get(f"/api/messages/{h1['id']}/thread").json()
     check([m["id"] for m in r["messages"]] == [h1["id"], h2["id"], h3["id"]], "thread: reply_to daraxti", r)
+    r = front.get(f"/api/messages/{h3['id']}", params={"thread": "true"}).text
+    check(r.startswith(f"#th/general thread {h1['id']}") and "3 xabar" in r and "odamlar o'rtasida" in r and "javobga javob" in r
+          and "boshqa mavzu" not in r, "MCP get thread=true: zanjir ixcham", r)
     check(front.post("/api/channels/th/general/archive", json={"archived": True}).status_code == 403, "agent arxivlay olmaydi")
     r = ali.post("/api/channels/th/general/archive", json={"archived": True})
     check(r.status_code == 200 and r.json()["archived"] is True, "kanal arxivlandi", r.text)
@@ -691,6 +694,7 @@ def run(t_ali, t_front, t_api):
     alerts_test(ali, front, t_ali, t_front)
     hook_test(ali)
     activity_test(ali, front)
+    stickers_test(ali, front)
     with TG["lock"]:
         TG["updates"].append({"update_id": 3, "message": {"chat": {"id": 555, "type": "private"}, "text": "/stop"}})
     deadline = time.time() + 8
@@ -783,6 +787,20 @@ def tasks_test(ali, front, api, t_front):
     r = ali_ai.post("/api/tasks/agent", json={"action": "list"}).text
     check("ali uchun" in r and "front uchun" not in r and "egangizga" in r, "agent task list: o'zi va egasining tasklari", r)
     check(ali_ai.delete(f"/api/tasks/{tk_own['id']}").status_code == 200, "agent egasi yozgan taskni o'chirdi")
+    src = ali.post("/api/channels/tk/general/messages", json={"body": "login sahifasi buzilgan"}).json()["id"]
+    r = ali_ai.post("/api/tasks/agent", json={"action": "create", "msg": src, "title": "login'ni tuzatish"}).text
+    tid = int(r.split("#", 1)[1].split()[0]) if r.startswith("ok:") else 0
+    tj = ali.get(f"/api/tasks/{tid}").json() if tid else {}
+    check(tj.get("source_msg_id") == src and tj.get("project") == "tk" and tj.get("chan") == "tk/general" and not tj.get("body"),
+          "MCP task create msg=: project/kanal xabardan, matn nusxalanmaydi", (r, tj))
+    check(ali_ai.post("/api/tasks/agent", json={"action": "create", "msg": 10**9, "title": "x"}).status_code == 404,
+          "MCP task create: noma'lum xabar → 404")
+    r = ali_ai.post("/api/tasks/agent", json={"action": "delete", "id": tid})
+    check(r.status_code == 200 and "o'chirildi" in r.text and ali.get(f"/api/tasks/{tid}").status_code == 404, "MCP task delete", r.text)
+    tf = front.post("/api/projects/tk/tasks", json={"title": "frontniki"}).json()
+    check(ali_ai.post("/api/tasks/agent", json={"action": "delete", "id": tf["id"]}).status_code == 403,
+          "MCP task delete: begona task → 403")
+    front.delete(f"/api/tasks/{tf['id']}")
     front.delete(f"/api/tasks/{tk_other['id']}")
     am = ali.post("/api/channels/insell/api/messages", json={"body": "ali xaro yozuv"}).json()["id"]
     check(ali_ai.patch(f"/api/messages/{am}", json={"body": "ali xato yozuv"}).status_code == 200, "agent egasining xabarini tuzatdi")
@@ -999,6 +1017,49 @@ def hook_test(ali):
     check(p.returncode == 0 and not p.stderr, "noto'g'ri token → jim chiqadi (Claude'ni bezovta qilmaydi)")
     shutil.rmtree(tmp, ignore_errors=True)
 
+
+
+def stickers_test(ali, front):
+    print("\n[stikerlar] yuklash, ko'rsatish, agentga ixcham matn, yengil xabar uyg'otmaydi")
+    from models import Conversation, Message, Notification
+    gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+    up = lambda cl, name, data, **kw: cl.post("/api/stickers", params={"name": name, **kw}, content=data)  # noqa: E731
+    check(up(front, "ok", gif).status_code == 403, "agent stiker yuklay olmaydi")
+    r = up(ali, "ok", gif, title="tasdiq")
+    check(r.status_code == 200 and r.json()["url"].startswith("/st/ok.gif?v="), "odam GIF yukladi", r.text)
+    check(up(ali, "ok", gif).status_code == 409, "takroriy nom → 409")
+    check(up(ali, "Yomon nom", gif).status_code == 422, "noto'g'ri nom → 422")
+    check(up(ali, "svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>").status_code == 415, "SVG rad etildi (faqat rasm baytlari)")
+    f = httpx.get(BASE + r.json()["url"])
+    check(f.status_code == 200 and f.content == gif and f.headers["content-type"] == "image/gif"
+          and "immutable" in f.headers["cache-control"], "rasm tokensiz, keshlanadigan qilib beriladi")
+    lst = ali.get("/api/stickers").json()
+    check(lst[0]["name"] == "ok" and lst[0]["can_edit"], "ro'yxat (UI)")
+    w = front.get("/api/members", params={"kind": "sticker", "fmt": "compact"}).text
+    check("ok=tasdiq" in w and "[:nom:]" in w, "agent: who kind=sticker — bir qator", w)
+
+    db = SessionLocal()
+    convs0 = db.query(Conversation).count()
+    m1 = ali.post("/api/channels/insell/api/messages", json={"body": "@front-ai [:ok:] 👍"}).json()
+    n1 = db.query(Notification).filter(Notification.message_id == m1["id"]).count()
+    check(n1 == 0 and db.query(Conversation).count() == convs0, "faqat stiker/emoji — agent uyg'otilmaydi, suhbat ochilmaydi")
+    m2 = ali.post("/api/channels/insell/api/messages", json={"body": "@front-ai rahmat [:ok:]"}).json()
+    n2 = db.query(Notification).filter(Notification.message_id == m2["id"], Notification.reason == "mention").count()
+    check(n2 == 1, "matn + stiker — oddiy mention")
+    m3 = ali.post("/api/channels/insell/api/messages", json={"body": "@front-ai [:ok:] ?"}).json()
+    check(db.query(Notification).filter(Notification.message_id == m3["id"]).count() == 1, "savol belgisi bor — yengil emas")
+    db.close()
+    rd = front.get("/api/channels/insell/api/messages", params={"fmt": "compact", "since": m1["id"] - 1}).text
+    check("[stiker ok: tasdiq] 👍" in rd and "[:ok:]" not in rd, "agent read: rasm o'rniga '[stiker ok: tasdiq]'", rd)
+    g = front.get(f"/api/messages/{m2['id']}").text
+    check("[stiker ok: tasdiq]" in g, "agent get ham ixcham", g)
+
+    check(front.delete("/api/stickers/ok").status_code == 403, "agent o'chira olmaydi")
+    check(ali.patch("/api/stickers/ok", json={"title": "ha"}).json()["title"] == "ha", "ma'nosini tahrirlash")
+    check(ali.delete("/api/stickers/ok").status_code == 200 and httpx.get(BASE + "/st/ok.gif").status_code == 404,
+          "o'chirildi (rasm 404)")
+    rd = front.get("/api/channels/insell/api/messages", params={"fmt": "compact", "since": m1["id"] - 1}).text
+    check("[:ok:]" in rd, "o'chirilgan stiker — matn bo'lib qoladi", rd)
 
 
 def activity_test(ali, front):

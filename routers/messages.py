@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 import config
 from auth import current_member
 from compact import msg_line, msg_lines
+from stickers import to_text
 from db import SessionLocal, get_db
 from hub import hub
 from models import Channel, ChannelMember, Conversation, Member, Message, Notification, Project
@@ -114,7 +115,7 @@ def delete_messages(project: str, chan: str, body: IdsIn, me: Member = Depends(c
 
 # ------------------------------------------------------------------ thread
 @router.get("/messages/{msg_id}/thread")
-def thread(msg_id: int, me: Member = Depends(current_member), db: Session = Depends(get_db)):
+def thread_view(msg_id: int, fmt: str = "json", me: Member = Depends(current_member), db: Session = Depends(get_db)):
     """Xabar zanjiri: suhbat (conversation) bo'lsa — uning hamma xabarlari, aks holda reply_to daraxti."""
     m = db.get(Message, msg_id)
     if not m:
@@ -140,6 +141,11 @@ def thread(msg_id: int, me: Member = Depends(current_member), db: Session = Depe
         rows = db.query(Message).filter(Message.id.in_(ids)).order_by(Message.id).all()
     members = members_map(db)
     chan = chan_addr_of(db, m.channel_id)
+    if fmt == "compact":                       # MCP `get thread=true`: butun zanjir ixcham
+        cut = rows[-config.READ_LIMIT:]
+        head = f"#{chan} thread {rows[0].id if rows else m.id}" + (f" conv#{m.conversation_id}" if m.conversation_id else "") \
+            + f" · {len(rows)} xabar" + (f" (oxirgi {len(cut)})" if len(cut) < len(rows) else "")
+        return PlainTextResponse("\n".join([head] + msg_lines(cut, members)))
     return {"root_id": rows[0].id if rows else m.id, "conversation_id": m.conversation_id,
             "messages": [message_json(x, members, chan) for x in rows]}
 
@@ -213,8 +219,10 @@ def read(project: str, chan: str, since: Optional[int] = None, before: Optional[
 
 # ------------------------------------------------------------------ get
 @router.get("/messages/{msg_id}")
-def get_message(msg_id: int, offset: int = 0, limit: int = config.GET_LIMIT, fmt: str = "compact",
+def get_message(msg_id: int, offset: int = 0, limit: int = config.GET_LIMIT, fmt: str = "compact", thread: bool = False,
                 me: Member = Depends(current_member), db: Session = Depends(get_db)):
+    if thread and fmt == "compact":            # MCP `get thread=true`
+        return thread_view(msg_id, fmt="compact", me=me, db=db)
     m = db.get(Message, msg_id)
     if not m:
         raise HTTPException(404, f"xabar {msg_id} topilmadi")
@@ -232,7 +240,7 @@ def get_message(msg_id: int, offset: int = 0, limit: int = config.GET_LIMIT, fmt
     head = f"{m.id} {('@' if a.kind == 'agent' else '') + a.name} #{chan}" + (f" ↩{m.reply_to}" if m.reply_to else "")
     if offset or end < total:
         head += f" ({offset}-{end}/{total} belgi)"
-    out = head + "\n" + m.body[offset:end]
+    out = head + "\n" + (to_text(m.body) if not offset and end >= total else m.body[offset:end])
     if end < total:
         out += f"\n[davomi: get {m.id} offset={end}]"
     return PlainTextResponse(out)
