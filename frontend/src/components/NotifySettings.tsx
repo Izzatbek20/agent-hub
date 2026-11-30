@@ -317,6 +317,30 @@ export function NotifySettingsSheet({ open, onOpenChange }: { open: boolean; onO
               </div>
             </Section>
 
+            <Section title="Maxfiylik" desc="Xabarlar ostidagi ✓✓ belgisi — kim ko'rgani.">
+              <label className="flex cursor-pointer items-start gap-2 text-sm">
+                <Check
+                  label="O'qiganimni ko'rsatma"
+                  checked={st.hide_reads}
+                  onChange={async (v) => {
+                    setSt({ ...st, hide_reads: v })
+                    try {
+                      setSt(await api.savePrivacy(v))
+                    } catch (e: any) {
+                      toast.error(e.message)
+                      reload()
+                    }
+                  }}
+                />
+                <span>
+                  O'qiganimni boshqalarga ko'rsatma
+                  <span className="block text-xs text-muted-foreground">
+                    Yoqilsa, siz “Kim ko'rdi” ro'yxatlarida chiqmaysiz. Boshqalarnikini ko'rishda davom etasiz.
+                  </span>
+                </span>
+              </label>
+            </Section>
+
             {me.is_admin && <AdminBot />}
           </div>
         )}

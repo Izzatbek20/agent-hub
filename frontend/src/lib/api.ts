@@ -203,6 +203,20 @@ export interface NotifyState {
   labels: Record<RuleKey, string>
   presets: Record<PresetKey, { web: Record<RuleKey, boolean>; tg: Record<RuleKey, boolean> }>
   telegram: { bot: string | null; linked: boolean; name: string | null }
+  hide_reads: boolean
+}
+
+/** "Kim ko'rdi": a'zolarning o'qish kursorlari; extra — agent bildirishnoma orqali ko'rgan xabarlar */
+export interface Reader {
+  name: string
+  kind: Kind
+  last_id: number
+  at: string | null
+}
+export interface ChannelReads {
+  channel_id: number
+  members: Reader[]
+  extra: Record<string, number[]>
 }
 
 export type ConvCounts = Record<"open" | "done" | "timeout" | "needs_human" | "failed", number>
@@ -268,6 +282,7 @@ export const api = {
   send: (addr: string, body: string, reply_to?: number | null) =>
     req<Message>("POST", `${ch(addr)}/messages`, { body, reply_to: reply_to ?? null }),
   markRead: (addr: string, last_id: number) => req("POST", `${ch(addr)}/read`, { last_id }),
+  reads: (addr: string) => req<ChannelReads>("GET", `${ch(addr)}/reads`),
   join: (addr: string) => req("POST", `${ch(addr)}/join`),
   leave: (addr: string) => req("POST", `${ch(addr)}/leave`),
   setNotify: (addr: string, notify: string) => req("PUT", `${ch(addr)}/notify`, { notify }),
@@ -316,6 +331,7 @@ export const api = {
   saveSidebar: (v: SidebarPrefs) => req<SidebarPrefs>("PUT", "/api/me/sidebar", v),
   notifyState: () => req<NotifyState>("GET", "/api/me/notify"),
   saveNotify: (rules: Partial<NotifyRules>) => req<NotifyState>("PUT", "/api/me/notify", rules),
+  savePrivacy: (hide_reads: boolean) => req<NotifyState>("PUT", "/api/me/privacy", { hide_reads }),
   tgLink: () => req<{ url: string; expires_in: number }>("POST", "/api/me/telegram/link"),
   tgUnlink: () => req("DELETE", "/api/me/telegram"),
   tgTest: () => req("POST", "/api/me/telegram/test"),
@@ -416,6 +432,7 @@ export type WsPayload =
   | { t: "pong" }
   | { t: "stickers" }
   | { t: "activity"; op: "turn"; msg_ids: number[] }
+  | { t: "read"; channel_id: number; member: string; kind: Kind; last_id: number; at: string | null }
 
 export function connectWs(onMsg: (p: WsPayload) => void, onState: (up: boolean) => void): () => void {
   let ws: WebSocket | null = null

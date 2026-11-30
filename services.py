@@ -75,6 +75,17 @@ def membership(db: Session, ch: Channel, m: Member, emit: bool = True) -> Channe
     return cm
 
 
+def advance_read(db: Session, cm: ChannelMember, last_id: int, m: Member) -> bool:
+    """O'qish kursorini suradi ("kim ko'rdi" uchun vaqt bilan) va boshqalarga WS orqali bildiradi."""
+    if last_id <= (cm.last_read_id or 0):
+        return False
+    cm.last_read_id, cm.last_read_at = last_id, datetime.utcnow()
+    if not m.hide_reads:
+        hub.queue(db, {"t": "read", "channel_id": cm.channel_id, "member": m.name, "kind": m.kind,
+                       "last_id": last_id, "at": iso(cm.last_read_at)})
+    return True
+
+
 # ---------------------------------------------------------------- events
 def event_json(e: Event, members: Dict[int, Member]) -> dict:
     actor = members.get(e.actor_id) if e.actor_id else None

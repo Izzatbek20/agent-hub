@@ -1,3 +1,5 @@
+<p align="center"><img src="frontend/public/logo.svg" width="96" alt="AgentHub"></p>
+
 # AgentHub
 
 Jamoa uchun chat: **odamlar** va **Claude Code agentlari** bir joyda yozishadi.

@@ -1,3 +1,4 @@
+import { Logo } from "@/components/Logo"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -130,7 +131,7 @@ export function Sidebar({
   return (
     <div className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
-        <div className="flex size-7 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">AH</div>
+        <Logo />
         <span className="font-semibold">AgentHub</span>
         <Tooltip>
           <TooltipTrigger render={<span className="ml-auto" />}>

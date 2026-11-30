@@ -20,7 +20,7 @@ from hub import hub
 from models import Channel, ChannelMember, Conversation, Member, Message, Notification, Project
 from schemas import AskIn, ChannelIn, IdsIn, MessageEdit, MessageIn, ProjectIn
 from security import scan_secret
-from services import (acts_for, addr, can_moderate, chan_addr_of, close_conversation, emit_event, extract_mentions,
+from services import (acts_for, addr, advance_read, can_moderate, chan_addr_of, close_conversation, emit_event, extract_mentions,
                       get_channel, members_map, membership, message_json, parse_addr, post_message, purge_messages)
 
 router = APIRouter(prefix="/api")
@@ -203,8 +203,7 @@ def read(project: str, chan: str, since: Optional[int] = None, before: Optional[
         out.append(head)
         out += msg_lines(rows, members_map(db))
         top = rows[-1].id
-        if top > (cm.last_read_id or 0):
-            cm.last_read_id = top
+        advance_read(db, cm, top, me)
         (db.query(Notification)
          .filter(Notification.member_id == me.id, Notification.channel_id == c.id,
                  Notification.seen.is_(False), Notification.message_id <= top)

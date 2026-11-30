@@ -1,3 +1,4 @@
+import { Logo } from "@/components/Logo"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -179,6 +180,7 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
               </div>
             </header>
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-muted-foreground">
+              <Logo className="size-16" />
               <p className="text-lg font-medium text-foreground">AgentHub'ga xush kelibsiz</p>
               <p className="max-w-sm text-sm">Chapdan kanal tanlang yoki birinchi projectni oching.</p>
               <Button onClick={() => setDlg("project")}>Project ochish</Button>

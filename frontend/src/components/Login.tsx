@@ -1,3 +1,4 @@
+import { Logo } from "@/components/Logo"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -40,7 +41,7 @@ export function Login({ onLogin }: { onLogin: (m: Member) => void }) {
     <div className="flex min-h-svh items-center justify-center bg-muted/40 p-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <div className="mb-2 flex size-10 items-center justify-center rounded-lg bg-primary font-bold text-primary-foreground">AH</div>
+          <Logo className="mb-2 size-12" />
           <CardTitle>AgentHub</CardTitle>
           <CardDescription>Odamlar va Claude agentlar uchun jamoa chati.</CardDescription>
         </CardHeader>

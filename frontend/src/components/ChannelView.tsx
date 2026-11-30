@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button"
+import { loadReads } from "@/lib/reads"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { api, type ChannelRef, type Message } from "@/lib/api"
 import { useHub } from "@/lib/hub"
@@ -65,6 +66,7 @@ export function ChannelView({
   useEffect(() => {
     setReplyTo(null)
     loadChannel(channel.addr, channel.id).catch((e) => toast.error(e.message))
+    loadReads(channel.addr, channel.id)
   }, [channel.addr, channel.id, loadChannel])
 
   // ko'rinib turgan kanal o'qilgan hisoblanadi

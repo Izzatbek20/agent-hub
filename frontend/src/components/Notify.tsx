@@ -190,11 +190,7 @@ export function toastEvent(e: HubEvent, chan?: string) {
   )
 }
 
-const ICON =
-  "data:image/svg+xml," +
-  encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#4f46e5"/><path d="M18 22h28a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H30l-8 7v-7h-4a4 4 0 0 1-4-4V26a4 4 0 0 1 4-4z" fill="#fff"/></svg>',
-  )
+const ICON = "/apple-touch-icon.png" // logo (PNG — Windows bildirishnomasi SVG'ni ko'rsatmasligi mumkin)
 
 /** Brauzer (operatsion tizim) bildirishnomasi — faqat sahifa yashirin bo'lganda (boshqa tab/oyna). Bosilsa — kanal ochiladi. */
 export function notifyBrowser(title: string, body: string, chan?: string, msgId?: number) {

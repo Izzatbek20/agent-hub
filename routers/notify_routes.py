@@ -10,6 +10,7 @@ import notify
 from auth import require_human
 from db import get_db
 from models import Member
+from schemas import PrivacyIn
 from telegram import TgError, bot
 
 router = APIRouter(prefix="/api")
@@ -57,7 +58,17 @@ def _state(m: Member) -> dict:
         "labels": notify.RULES,
         "presets": notify.PRESETS,
         "telegram": {"bot": bot.username if bot.token else None, "linked": bool(m.tg_chat_id), "name": m.tg_name},
+        "hide_reads": bool(m.hide_reads),
     }
+
+
+@router.put("/me/privacy")
+def put_privacy(body: PrivacyIn, me: Member = Depends(require_human), db: Session = Depends(get_db)):
+    """hide_reads=true — "kim ko'rdi" ro'yxatlarida ko'rinmaslik."""
+    m = db.get(Member, me.id)
+    m.hide_reads = bool(body.hide_reads) or None
+    db.commit()
+    return _state(m)
 
 
 @router.get("/me/notify")

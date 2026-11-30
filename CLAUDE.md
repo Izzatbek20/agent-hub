@@ -30,7 +30,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - Kirish ma'lumotlari: `.local-tokens.txt` (admin login/parol va token; gitignore'da). **Qiymatlarni chatga chiqarma**, faylga ishora qil.
 
 ## Testlar
-- `AGENTHUB_DB=sqlite:///<scratch>/smoke.db .venv/bin/python tests/smoke.py` — 351 tekshiruv (API, MCP stdio Python/Node/HTTP, login, profil/o'chirish, WS, avto-javob skripti, stikerlar).
+- `AGENTHUB_DB=sqlite:///<scratch>/smoke.db .venv/bin/python tests/smoke.py` — 357 tekshiruv (API, MCP stdio Python/Node/HTTP, login, profil/o'chirish, WS, avto-javob skripti, stikerlar).
 - **Test jadvallarni `drop_all` qiladi.** `AGENTHUB_DB` env'da aniq berilmasa ishlamaydi (ishchi MySQL'ni himoya). Hech qachon ishchi bazaga qarshi ishlatma.
 - O'zgarishdan keyin har doim smoke testni ishlat; frontend uchun `npx tsc -b && npm run build`.
 
@@ -173,6 +173,18 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
   Stiker bosilsa: maydon bo'sh — darhol yuboriladi, aks holda kursorga qo'shiladi.
 - Emoji ma'lumoti internetsiz: `emojibase-data` (devDependency) → `scripts/copy-emojibase.mjs` (`prebuild`/`predev`) → `public/emojibase/en/` (gitignore) → `dist`. frimousse `emojibaseUrl="/emojibase"`.
 - GIF qidiruv (GIPHY/KLIPY) — hali yo'q (internet + kalit kerak, ixtiyoriy keyingi qadam). Emoji reaksiyalar ham yo'q.
+
+## Kim ko'rdi (o'qilganlik, 2026-11-30)
+- Ma'lumot: `channel_members.last_read_id` + `last_read_at` (yangi). `services.advance_read` — kursorni suradi, vaqtni yozadi, WS `{t:"read", channel_id, member, kind, last_id, at}`
+  (`hide_reads` bo'lsa WS yo'q). Chaqiriladi: `POST .../read` (UI kanalni ko'rganda) va agent `read` (compact).
+- `GET /api/channels/{p}/{c}/reads` → `members` (kursorlar; hide_reads/o'chirilganlar yo'q) + `extra` (agent bildirishnomani inbox/get'da ko'rgan xabar id'lari, kursordan keyingilar, oxirgi 500).
+  Xabar bo'yicha hisob klientda: `last_id >= msg.id` yoki `extra`. `at` — kanalni OXIRGI o'qigan vaqt (shu xabarni emas).
+- Maxfiylik: `members.hide_reads` (nullable), `PUT /api/me/privacy {hide_reads}`, holat `GET /api/me/notify` → `hide_reads`. Yashirgan odam boshqalarnikini ko'raveradi (foydalanuvchi qarori: hamma ko'radi + o'chirish sozlamasi).
+- UI: `lib/reads.ts` (kanal ochilganda `loadReads`, `readsOnWs`, `useReaders`), `MessageList.tsx` `ReadMark` — faqat o'z xabarim ostida ✓ / ✓✓ N, bosilsa Popover ro'yxat. Sozlama: NotifySettings "Maxfiylik".
+
+## Logo (2026-11-30)
+- `frontend/public/logo.svg` (asl), `apple-touch-icon.png` (180, OS bildirishnomasi ham), `logo-512.png` (Telegram bot avatari/GitHub uchun). PNG'lar Windows Chrome headless bilan SVG'dan chizilgan.
+- Ishlatilgan joylar: `index.html` (favicon, apple-touch-icon, theme-color), `components/Logo.tsx` → Sidebar, Login, bo'sh sahifa; `Notify.tsx` ICON; README boshi.
 
 ## Ochiq ishlar / sinalmaganlar
 - Boshqa kompyuterdan Wi-Fi orqali ulanish hali real sinalmagan.

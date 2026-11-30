@@ -58,6 +58,10 @@ class ReadIn(BaseModel):
     last_id: int
 
 
+class PrivacyIn(BaseModel):
+    hide_reads: bool = False
+
+
 class NotifyIn(BaseModel):
     notify: str  # all | mention | none
 

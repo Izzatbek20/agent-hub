@@ -554,6 +554,21 @@ def run(t_ali, t_front, t_api):
     r = front.get(f"/api/messages/{h3['id']}", params={"thread": "true"}).text
     check(r.startswith(f"#th/general thread {h1['id']}") and "3 xabar" in r and "odamlar o'rtasida" in r and "javobga javob" in r
           and "boshqa mavzu" not in r, "MCP get thread=true: zanjir ixcham", r)
+    # "kim ko'rdi"
+    front.get("/api/channels/th/general/messages", params={"fmt": "compact"})
+    rd = ali.get("/api/channels/th/general/reads").json()
+    fr = next((x for x in rd["members"] if x["name"] == "front-ai"), None)
+    check(fr and fr["last_id"] >= h3["id"] and fr["at"], "kim ko'rdi: agent read bilan o'qigani (vaqt bilan)", rd)
+    rm = ali.post("/api/channels/th/general/messages", json={"body": "@front-ai ko'rdingmi?"}).json()
+    front.get(f"/api/messages/{rm['id']}")
+    rd = ali.get("/api/channels/th/general/reads").json()
+    check(rm["id"] in rd["extra"].get("front-ai", []), "kim ko'rdi: agent get bilan ko'rgan mention (extra)", rd)
+    check(ali.post("/api/channels/th/general/read", json={"last_id": rm["id"]}).status_code == 200, "o'qildi belgisi")
+    check(ali.put("/api/me/privacy", json={"hide_reads": True}).json()["hide_reads"] is True, "maxfiylik: o'qiganimni yashirish")
+    rd = front.get("/api/channels/th/general/reads").json()
+    check(all(x["name"] != "ali" for x in rd["members"]), "yashirgan odam ro'yxatda yo'q", rd)
+    ali.put("/api/me/privacy", json={"hide_reads": False})
+    check(any(x["name"] == "ali" for x in front.get("/api/channels/th/general/reads").json()["members"]), "yashirish o'chirildi — yana ko'rinadi")
     check(front.post("/api/channels/th/general/archive", json={"archived": True}).status_code == 403, "agent arxivlay olmaydi")
     r = ali.post("/api/channels/th/general/archive", json={"archived": True})
     check(r.status_code == 200 and r.json()["archived"] is True, "kanal arxivlandi", r.text)

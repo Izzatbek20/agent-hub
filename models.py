@@ -45,6 +45,7 @@ class Member(Base):
     notes = Column(Text)                         # qanday murojaat qilish, cheklovlar, ish vaqti
     deleted_at = Column(DateTime)                # o'chirilgan (soft delete: eski xabarlar muallifi saqlanadi)
     is_admin = Column(Boolean, default=False, nullable=False)
+    hide_reads = Column(Boolean)                 # true — "kim ko'rdi" ro'yxatlarida ko'rinmaydi (maxfiylik)
     created_at = Column(DateTime, default=now, nullable=False)
 
 
@@ -91,6 +92,7 @@ class ChannelMember(Base):
     channel_id = Column(Integer, ForeignKey("channels.id", ondelete="CASCADE"), primary_key=True)
     member_id = Column(Integer, ForeignKey("members.id", ondelete="CASCADE"), primary_key=True)
     last_read_id = Column(BigInteger, default=0, nullable=False)
+    last_read_at = Column(DateTime)  # last_read_id qachon surilgan ("kim ko'rdi" — vaqt)
     pin_seen_at = Column(DateTime)   # agent kanal xulosasini oxirgi marta qachon ko'rgan
     notify = Column(Enum("all", "mention", "none", name="notify_mode"), default="all", nullable=False)
 

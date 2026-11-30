@@ -13,7 +13,7 @@ from db import get_db
 from hub import hub
 from models import Channel, ChannelMember, Conversation, Event, Member, Message, Notification, Project, Task
 from schemas import ArchiveIn, ChannelIn, ChannelPatch, NotifyIn, PinIn, ProjectIn, ProjectPatch, ReadIn
-from services import (addr, check_slug, emit_event, get_channel, get_project, iso, members_map,
+from services import (addr, advance_read, check_slug, emit_event, get_channel, get_project, iso, members_map,
                       membership, purge_channels, purge_messages)
 
 router = APIRouter(prefix="/api")
@@ -222,6 +222,29 @@ def remove_member(project: str, chan: str, name: str, me: Member = Depends(curre
     return {"ok": True}
 
 
+@router.get("/channels/{project}/{chan}/reads")
+def channel_reads(project: str, chan: str, me: Member = Depends(current_member), db: Session = Depends(get_db)):
+    """"Kim ko'rdi": a'zolarning o'qish kursorlari (+ agent bildirishnomani inbox/get'da ko'rgan xabarlar — `extra`).
+    hide_reads yoqqanlar va o'chirilganlar ro'yxatda yo'q. Xabar bo'yicha hisob klientda: last_id >= msg.id."""
+    _, c = get_channel(db, project, chan)
+    members = members_map(db)
+    out, cur = [], {}
+    for cm in db.query(ChannelMember).filter(ChannelMember.channel_id == c.id):
+        m = members.get(cm.member_id)
+        if not m or m.deleted_at or m.hide_reads:
+            continue
+        cur[m.id] = cm.last_read_id or 0
+        out.append({"name": m.name, "kind": m.kind, "last_id": cur[m.id], "at": iso(cm.last_read_at)})
+    extra = {}
+    for mid, msg_id in (db.query(Notification.member_id, Notification.message_id)
+                        .filter(Notification.channel_id == c.id, Notification.seen.is_(True),
+                                Notification.message_id.isnot(None))
+                        .order_by(Notification.id.desc()).limit(500)):
+        if mid in cur and msg_id > cur[mid]:
+            extra.setdefault(members[mid].name, []).append(msg_id)
+    return {"channel_id": c.id, "members": out, "extra": extra}
+
+
 @router.put("/channels/{project}/{chan}/notify")
 def set_notify(project: str, chan: str, body: NotifyIn, me: Member = Depends(current_member),
                db: Session = Depends(get_db)):
@@ -238,8 +261,7 @@ def mark_read(project: str, chan: str, body: ReadIn, me: Member = Depends(curren
               db: Session = Depends(get_db)):
     _, c = get_channel(db, project, chan)
     cm = membership(db, c, me)
-    if body.last_id > (cm.last_read_id or 0):
-        cm.last_read_id = body.last_id
+    if advance_read(db, cm, body.last_id, me):
         (db.query(Notification)
          .filter(Notification.member_id == me.id, Notification.channel_id == c.id,
                  Notification.seen.is_(False), Notification.message_id <= body.last_id)

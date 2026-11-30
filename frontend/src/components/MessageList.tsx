@@ -16,7 +16,7 @@ import { eventText, INLINE_EVENTS } from "@/lib/events"
 import { dayLabel, fullDate, hhmm } from "@/lib/format"
 import { useHub } from "@/lib/hub"
 import { cn } from "@/lib/utils"
-import { ChevronDown, ChevronRight, Copy, CornerUpLeft, Hash, CornerDownRight, Link2, ListChecks, Maximize2, MessagesSquare, MoreHorizontal, PanelRight, TextSelect, Pencil, Trash2, OctagonX, ListTodo } from "lucide-react"
+import { Check, CheckCheck, ChevronDown, ChevronRight, Copy, CornerUpLeft, Hash, CornerDownRight, Link2, ListChecks, Maximize2, MessagesSquare, MoreHorizontal, PanelRight, TextSelect, Pencil, Trash2, OctagonX, ListTodo } from "lucide-react"
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { confirmAction } from "./Confirm"
@@ -26,9 +26,68 @@ import { MemberAvatar, MemberHover, MemberName } from "./member"
 import { openTaskDialog } from "./TaskDialog"
 import { plain } from "./Notify"
 import { UsageBadge } from "./AgentActivity"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { useReaders } from "@/lib/reads"
+import type { Reader } from "@/lib/api"
 
 type Item = { k: "msg"; m: Message } | { k: "ev"; e: HubEvent } | { k: "day"; label: string; key: string }
 type Block = { k: "conv"; conv: number; msgs: Message[] } | Item
+
+// "Kim ko'rdi": o'z xabarim ostida ✓ (hali hech kim) / ✓✓ N; bosilsa — ro'yxat
+function ReaderRow({ r }: { r: Reader }) {
+  return (
+    <li className="flex items-center justify-between gap-3 py-0.5">
+      <span className={cn("truncate", r.kind === "agent" && "text-agent")}>
+        <MemberName name={r.name} />
+      </span>
+      {r.at && (
+        <span className="shrink-0 text-[11px] text-muted-foreground" title={`Kanalni oxirgi o'qigan: ${fullDate(r.at)}`}>
+          {hhmm(r.at)}
+        </span>
+      )}
+    </li>
+  )
+}
+
+function ReadMark({ m }: { m: Message }) {
+  const r = useReaders(m.channel_id, m.id, m.author.name)
+  if (!r || (!r.seen.length && !r.unseen.length)) return null
+  const n = r.seen.length
+  const dm = m.chan.startsWith("dm/")
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            className={cn(
+              "flex shrink-0 items-center gap-0.5 self-end pb-0.5 text-[11px] tabular-nums",
+              n ? "text-own" : "text-muted-foreground/70",
+            )}
+            title={n ? `Ko'rdi: ${n}` : "Hali hech kim ko'rmadi"}
+          />
+        }
+      >
+        {n ? <CheckCheck className="size-3.5" /> : <Check className="size-3.5" />}
+        {n > 0 && !dm && n}
+      </PopoverTrigger>
+      <PopoverContent className="max-h-72 w-60 overflow-y-auto p-3 text-sm">
+        {n > 0 && (
+          <>
+            <div className="mb-1 text-xs font-semibold text-muted-foreground">Ko'rdi ({n})</div>
+            <ul className="mb-2">{r.seen.map((x) => <ReaderRow key={x.name} r={x} />)}</ul>
+          </>
+        )}
+        {r.unseen.length > 0 && (
+          <>
+            <div className="mb-1 text-xs font-semibold text-muted-foreground">Hali ko'rmadi ({r.unseen.length})</div>
+            <ul className="opacity-70">{r.unseen.map((x) => <ReaderRow key={x.name} r={{ ...x, at: null }} />)}</ul>
+          </>
+        )}
+        <p className="mt-2 text-[11px] text-muted-foreground">“Ko'rdi” — kanalni ochgan. Yashirganlar ro'yxatda yo'q.</p>
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 const TONE_CLS: Record<string, string> = {
   green: "text-emerald-600 dark:text-emerald-400",
@@ -247,6 +306,7 @@ const MessageRow = memo(function MessageRow({
           </>
         )}
       </div>
+      {mine && !selecting && !editing && <ReadMark m={m} />}
       </div>
       {/* tezkor tugmalar: sichqoncha ustiga kelganda o'ng yuqorida (Slack/Discord kabi) */}
       <div

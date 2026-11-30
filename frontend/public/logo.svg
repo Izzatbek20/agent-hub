@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>AgentHub</title>
+  <defs>
+    <linearGradient id="ah-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5865e0"/>
+      <stop offset="1" stop-color="#14a37f"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#ah-bg)"/>
+  <!-- chat pufakchasi -->
+  <path d="M19 11h26a7 7 0 0 1 7 7v17a7 7 0 0 1-7 7H31l-10 9v-9h-2a7 7 0 0 1-7-7V18a7 7 0 0 1 7-7z" fill="#fff"/>
+  <!-- hub: markaz va unga ulangan a'zolar -->
+  <g stroke="#3f4bb8" stroke-width="2.6" stroke-linecap="round">
+    <line x1="32" y1="27" x2="21.5" y2="20.5"/>
+    <line x1="32" y1="27" x2="42.5" y2="20.5"/>
+    <line x1="32" y1="27" x2="32" y2="36.5"/>
+  </g>
+  <circle cx="32" cy="27" r="5" fill="#3f4bb8"/>
+  <circle cx="21.5" cy="20.5" r="3.6" fill="#5865e0"/>
+  <circle cx="42.5" cy="20.5" r="3.6" fill="#14a37f"/>
+  <circle cx="32" cy="36.5" r="3.6" fill="#14a37f"/>
+</svg>
