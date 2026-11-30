@@ -1,7 +1,12 @@
 import { NamesCtx } from "@/lib/hub"
 import { onlyEmoji, onlyStickers, STICKER_RX, useStickers } from "@/lib/stickers"
+import type { Sticker } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import { memo, useContext, useMemo } from "react"
+import { memo, useContext, useMemo, useState } from "react"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { Button } from "@/components/ui/button"
+import { Copy, Maximize2 } from "lucide-react"
+import { toast } from "sonner"
 import ReactMarkdown from "react-markdown"
 import rehypeHighlight from "rehype-highlight"
 import remarkGfm from "remark-gfm"
@@ -28,15 +33,60 @@ function StickerImg({ name, big }: { name: string; big: boolean }) {
   const { byName, loaded } = useStickers()
   const s = byName[name]
   if (!s) return loaded ? <code>[:{name}:]</code> : <span className={cn("inline-block align-middle", big ? "size-28" : "size-7")} />
+  return <StickerView s={s} big={big} />
+}
+
+/** Stiker bosilsa — katta oynada (ma'nosi, nomi, nusxalash). */
+function StickerView({ s, big }: { s: Sticker; big: boolean }) {
+  const [open, setOpen] = useState(false)
+  const code = `[:${s.name}:]`
   return (
-    <img
-      src={s.url}
-      alt={`[:${name}:]`}
-      title={s.title ? `${s.title} · [:${name}:]` : `[:${name}:]`}
-      loading="lazy"
-      draggable={false}
-      className={cn("inline-block object-contain align-middle", big ? "size-28" : "size-7")}
-    />
+    <>
+      <span className="group/st relative inline-block align-middle">
+        <img
+          src={s.url}
+          alt={code}
+          title={(s.title ? `${s.title} · ${code}` : code) + " — kattalashtirish uchun bosing"}
+          loading="lazy"
+          draggable={false}
+          onClick={() => setOpen(true)}
+          className={cn("block cursor-zoom-in object-contain", big ? "size-28" : "size-7")}
+        />
+        {big && (
+          // katta stikerda o'ng yuqori burchakda kattalashtirish tugmasi (sichqoncha kelganda; telefonda doim xira)
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            aria-label="Kattalashtirish"
+            title="Kattalashtirish"
+            className="absolute top-0 right-0 flex size-6 items-center justify-center rounded-md border bg-background/90 text-muted-foreground opacity-40 shadow-sm transition-opacity group-hover/st:opacity-100 hover:text-foreground focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/st:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
+          >
+            <Maximize2 className="size-3.5" />
+          </button>
+        )}
+      </span>
+      {open && (
+        <Dialog open onOpenChange={setOpen}>
+          <DialogContent className="justify-items-center gap-3 sm:max-w-md">
+            <img src={s.url} alt={code} draggable={false} className="size-72 max-w-full object-contain sm:size-80" />
+            <div className="text-center">
+              <DialogTitle>{s.title || s.name}</DialogTitle>
+              <DialogDescription>
+                <code>{code}</code>
+                {s.pack === "noto" ? " · Noto Animated Emoji (CC BY 4.0)" : s.created_by ? ` · yukladi: ${s.created_by}` : ""}
+              </DialogDescription>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigator.clipboard?.writeText(code).then(() => toast.success("Nusxalandi: " + code))}
+            >
+              <Copy /> Kodini nusxalash
+            </Button>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
   )
 }
 
