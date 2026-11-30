@@ -129,6 +129,7 @@ const MessageRow = memo(function MessageRow({
   onReply,
   isMention,
   mine,
+  reads = false,
   selecting,
   selected,
   onSelect,
@@ -143,6 +144,8 @@ const MessageRow = memo(function MessageRow({
   onReply: (m: Message) => void
   isMention: boolean
   mine: boolean
+  /** "Kim ko'rdi" belgisi: o'z xabarim yoki o'z agentim yozgani */
+  reads?: boolean
   selecting: boolean
   selected: boolean
   onSelect: (id: number) => void
@@ -306,7 +309,7 @@ const MessageRow = memo(function MessageRow({
           </>
         )}
       </div>
-      {mine && !selecting && !editing && <ReadMark m={m} />}
+      {reads && !selecting && !editing && <ReadMark m={m} />}
       </div>
       {/* tezkor tugmalar: sichqoncha ustiga kelganda o'ng yuqorida (Slack/Discord kabi) */}
       <div
@@ -633,7 +636,7 @@ export function MessageList({
   onSelect: (id: number) => void
 }) {
   const [editingId, setEditingId] = useState<number | null>(null)
-  const { messages, events, me } = useHub()
+  const { messages, events, me, members } = useHub()
   const msgs = messages[channelId] ?? []
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
@@ -713,6 +716,7 @@ export function MessageList({
         onReply={onReply}
         isMention={m.mentions.includes(me.name)}
         mine={m.author.name === me.name}
+        reads={m.author.name === me.name || (m.author.kind === "agent" && members[m.author.name]?.owner === me.name)}
         selecting={!!selection}
         selected={!!selection?.has(m.id)}
         onSelect={onSelect}
