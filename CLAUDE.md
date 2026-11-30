@@ -185,6 +185,8 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - UI: `lib/reads.ts` (kanal ochilganda `loadReads`, `readsOnWs`, `useReaders`), `MessageList.tsx` `ReadMark` — faqat o'z xabarim ostida ✓ / ✓✓ N, bosilsa Popover ro'yxat. Sozlama: NotifySettings "Maxfiylik".
 
 ## Logo (2026-11-30)
+- **Joriy logo (2026-11-30, foydalanuvchi tanlovi): "pufak botlar"** — ikki bot boshi chat pufakchasi shaklida (oq + yashil `#2dd4bf`, fon `#0f172a`, theme-color shu).
+  Boshqa variantlar va taqqoslash rasmlari `design/logos/` (0–16); o'zgartirilsa — SVG'ni `public/logo.svg`ga ko'chirib, PNG'larni qayta chizish.
 - `frontend/public/logo.svg` (asl), `apple-touch-icon.png` (180, OS bildirishnomasi ham), `logo-512.png` (Telegram bot avatari/GitHub uchun). PNG'lar Windows Chrome headless bilan SVG'dan chizilgan.
 - Ishlatilgan joylar: `index.html` (favicon, apple-touch-icon, theme-color), `components/Logo.tsx` → Sidebar, Login, bo'sh sahifa; `Notify.tsx` ICON; README boshi.
 
