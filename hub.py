@@ -29,6 +29,43 @@ class Hub:
         self.waiters: Dict[int, asyncio.Event] = {}
         self.active_waits: Dict[int, int] = {}          # member_id → nechta long-poll ochiq
         self.presence: Dict[int, dict] = {}             # member_id → {state, ts, name}
+        # DM tarqatish: channel_id → (vaqt, kimga mumkin | None = hammaga). Juftlik o'zgarmaydi, agentlar
+        # ro'yxati o'zgarishi mumkin — shuning uchun qisqa TTL.
+        self._aud: Dict[int, tuple] = {}
+
+    # ---------- shaxsiy suhbat (DM): kim ko'radi ----------
+    def forget_channel(self, channel_id: int):
+        self._aud.pop(channel_id, None)
+
+    @staticmethod
+    def _channel_of(p: dict) -> Optional[int]:
+        if p.get("channel_id"):
+            return p["channel_id"]
+        for k in ("message", "event", "conv", "game", "task"):
+            v = p.get(k)
+            if isinstance(v, dict) and v.get("channel_id"):
+                return v["channel_id"]
+        return None
+
+    def audience(self, channel_id: Optional[int]) -> Optional[Set[int]]:
+        """DM bo'lsa — juftlikdagi ikki odam va ularning agentlari; oddiy kanal — None (hammaga)."""
+        if not channel_id:
+            return None
+        hit = self._aud.get(channel_id)
+        if hit and time() - hit[0] < 60:
+            return hit[1]
+        from models import Channel, Member           # sikl importdan qochish
+        with SessionLocal() as s:
+            ch = s.get(Channel, channel_id)
+            if ch is None or not ch.dm_a:
+                val = None
+            elif ch.dm_agent:                        # odam ↔ o'z agenti — faqat shu ikkovi
+                val = {ch.dm_a, ch.dm_agent}
+            else:
+                pair = {ch.dm_a, ch.dm_b}
+                val = pair | {r[0] for r in s.query(Member.id).filter(Member.owner_id.in_(pair))}
+        self._aud[channel_id] = (time(), val)
+        return val
 
     # ---------- loop bilan ishlash ----------
     def attach(self, loop: asyncio.AbstractEventLoop):
@@ -56,8 +93,8 @@ class Hub:
                 ev.set()
 
     # ---------- WebSocket ----------
-    async def connect(self, ws: WebSocket, member_id: int):
-        await ws.accept()
+    async def connect(self, ws: WebSocket, member_id: int, subprotocol: Optional[str] = None):
+        await ws.accept(subprotocol=subprotocol)
         self.sockets[ws] = member_id
 
     def disconnect(self, ws: WebSocket):
@@ -107,7 +144,15 @@ class Hub:
         if not box:
             return
         for p in box["payloads"]:
-            self.broadcast(p)
+            try:
+                aud = self.audience(self._channel_of(p))
+            except Exception:                         # tekshirib bo'lmasa — xavfsiz tomonga: hech kimga emas
+                log.exception("DM auditoriyasini aniqlab bo'lmadi")
+                continue
+            if aud is None:
+                self.broadcast(p)
+            else:
+                self.send_to(aud, p)
         if box["payloads"]:
             from alerts import alerts         # sikl importdan qochish
             from telegram import bot

@@ -36,7 +36,10 @@ class Member(Base):
     seen_via = Column(String(16))
     seen_at = Column(DateTime)
     display_name = Column(String(100))           # ko'rinadigan ism ("Ali Valiyev"); name — login/@mention uchun
+    avatar = Column(String(160))                 # "emoji:🦊" | "st:<nom>.<ext>?v=<sha>" (stiker/GIF/rasm, /st/ ostida)
+    color = Column(String(16))                   # profil rangi (palitra kaliti, a'zolar orasida takrorlanmaydi)
     password_hash = Column(String(255))          # faqat odamlar: web UI'ga login+parol bilan kirish
+    owner_call = Column(String(100))             # faqat agentlar: egasiga qanday murojaat qiladi ("Izzatbek aka"); bo'sh — egasining display_name
     repo = Column(String(255))                   # faqat agentlar: qaysi repo/papka ustida ishlaydi
     about = Column(String(255))                  # 1 qator: kim u (ro'yxatlarda ko'rinadi)
     # Profil — boshqa agent/odamlar "kimdan nima so'rash kerak"ni bilishi uchun (who tool, UI kartochka)
@@ -75,7 +78,8 @@ class Project(Base):
 
 class Channel(Base):
     __tablename__ = "channels"
-    __table_args__ = (UniqueConstraint("project_id", "slug", name="uq_channel_slug"),)
+    __table_args__ = (UniqueConstraint("project_id", "slug", name="uq_channel_slug"),
+                      Index("ix_channel_dm", "dm_a", "dm_b"))
     id = Column(Integer, primary_key=True)
     project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
     slug = Column(String(64), nullable=False)
@@ -85,6 +89,11 @@ class Channel(Base):
     archived_at = Column(DateTime)               # arxivlangan: faqat o'qish, sidebar'da pastda
     created_by = Column(Integer, ForeignKey("members.id"))
     created_at = Column(DateTime, default=now, nullable=False)
+    # shaxsiy suhbat (DM): faqat ikki ODAM juftligi (dm_a <= dm_b, members.id). Ularning agentlari ham
+    # qatnasha oladi, boshqa hech kim ko'rmaydi. NULL — oddiy kanal. Agent ↔ agent DM yo'q: egalari juftligi.
+    dm_a = Column(Integer)
+    dm_b = Column(Integer)
+    dm_agent = Column(Integer)   # odam ↔ o'z agenti DM: dm_a = dm_b = egasi, dm_agent = agent id
 
 
 class ChannelMember(Base):
@@ -129,7 +138,9 @@ class Message(Base):
     conversation_id = Column(Integer, ForeignKey("conversations.id", ondelete="SET NULL"))
     created_at = Column(DateTime, default=now, nullable=False)
     edited_at = Column(DateTime)                 # muallif tahrirlagan bo'lsa
-    __table_args__ = (Index("ix_msg_channel", "channel_id", "id"),)
+    task_id = Column(Integer)                    # qaysi taskga tegishli (bog'langan xabar; bitta xabar — bitta task)
+    task_part = Column(String(8))                # back | front | NULL (umumiy)
+    __table_args__ = (Index("ix_msg_channel", "channel_id", "id"), Index("ix_msg_task", "task_id"))
 
 
 class Notification(Base):
@@ -176,7 +187,8 @@ class Event(Base):
     type = Column(String(40), nullable=False)
     data = Column(JSON, default=dict)
     created_at = Column(DateTime, default=now, nullable=False)
-    __table_args__ = (Index("ix_event_project", "project_id", "id"),)
+    __table_args__ = (Index("ix_event_project", "project_id", "id"),
+                      Index("ix_event_channel", "channel_id", "id"))   # kanal ochilganda /api/events?channel_id=
 
 
 class Presence(Base):
@@ -203,7 +215,13 @@ class Task(Base):
     project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
     channel_id = Column(Integer, ForeignKey("channels.id", ondelete="SET NULL"))   # ixtiyoriy: qaysi kanalga tegishli
     title = Column(String(255), nullable=False)
-    body = Column(Text)                                                             # batafsil (markdown)
+    body = Column(Text)                                                             # batafsil (markdown), umumiy qism
+    body_back = Column(Text)                                                        # backend qismi tavsifi
+    body_front = Column(Text)                                                       # frontend qismi tavsifi
+    back_to = Column(Integer)                                                       # backend qismini kim qiladi
+    front_to = Column(Integer)                                                      # frontend qismini kim qiladi
+    back_done_at = Column(DateTime)                                                 # backend qismi tayyor
+    front_done_at = Column(DateTime)                                                # frontend qismi tayyor
     status = Column(Enum("todo", "doing", "review", "done", "cancelled", name="task_status"),
                     default="todo", nullable=False)
     priority = Column(Enum("low", "normal", "high", name="task_priority"), default="normal", nullable=False)
@@ -274,3 +292,26 @@ class Sticker(Base):
     data = deferred(Column(MediumBlob, nullable=False))
     created_by = Column(Integer, ForeignKey("members.id", ondelete="SET NULL"))
     created_at = Column(DateTime, default=now, nullable=False)
+
+
+class Game(Base):
+    """Kanal ichidagi o'yin: X-O (kind='ttt') yoki Tosiq (kind='tosqin', holat `state` JSON'da). Xabar matni — `[ttt:ID]` / `[tosqin:ID]`:
+    UI taxtani chizadi, agent matn ko'rinishini oladi (games.to_text) va xabarga raqam bilan javob berib yuradi."""
+    __tablename__ = "games"
+    id = Column(Integer, primary_key=True)
+    kind = Column(String(16), default="ttt", nullable=False)
+    channel_id = Column(Integer, ForeignKey("channels.id", ondelete="CASCADE"), nullable=False)
+    message_id = Column(BigInteger)                          # taxta ko'rinadigan xabar
+    x_id = Column(Integer, ForeignKey("members.id", ondelete="SET NULL"))   # X — birinchi yuradi
+    o_id = Column(Integer, ForeignKey("members.id", ondelete="SET NULL"))   # NULL — ochiq taklif (kim xohlasa qo'shiladi)
+    board = Column(String(9), default=".........", nullable=False)          # 0-8 kataklar: . x o
+    turn = Column(String(1), default="x", nullable=False)
+    status = Column(String(16), default="playing", nullable=False)          # waiting | playing | x | o | draw (tosqin: finished)
+    line = Column(String(3))                                 # yutgan qator kataklari ("048")
+    resigned_by = Column(Integer)                            # taslim bo'lgan (status — raqib harfi)
+    state = Column(JSON)                                     # tosqin: to'liq holat (tosqin.new_state), ttt'da NULL
+    turn_at = Column(DateTime)                               # tosqin: joriy navbat boshlangan vaqt (navbat vaqti uchun)
+    created_by = Column(Integer, ForeignKey("members.id", ondelete="SET NULL"))
+    created_at = Column(DateTime, default=now, nullable=False)
+    updated_at = Column(DateTime, default=now, nullable=False)
+    __table_args__ = (Index("ix_game_msg", "message_id"),)

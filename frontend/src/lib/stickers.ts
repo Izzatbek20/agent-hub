@@ -57,4 +57,7 @@ export const onlyEmoji = (text: string) => {
 
 /** Bir qatorli ko'rinish (javob iqtiboslari, toast): [:ok:] → 🖼 tasdiq */
 export const stickerPlain = (text: string) =>
-  text.replace(STICKER_RX, (_, n: string) => `🖼 ${state.byName[n]?.title ?? n}`)
+  text
+    .replace(STICKER_RX, (_, n: string) => `🖼 ${state.byName[n]?.title ?? n}`)
+    .replace(/\[ttt:\d+\]/g, "🎮 X-O")
+    .replace(/\[tosqin:\d+\]/g, "🎮 Tosiq")

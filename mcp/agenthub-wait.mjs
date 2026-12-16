@@ -19,28 +19,34 @@
  * bo'lsa, birinchisi javob beradi, qolganlari navbatda turadi; u yopilsa — keyingisi.
  *
  * Faollik (hub UI "Faollik" sahifasi): Stop'da transkriptdagi haqiqiy token sarfini (usage) yig'ib hub'ga yuboradi —
- * faqat AgentHub bilan bog'liq turn'lar (mention uyg'otgan yoki mcp__agenthub tool'i ishlatilgan). Model buni
- * ko'rmaydi (stdout/stderr'ga hech narsa chiqmaydi) → 0 token. Matn yuborilmaydi, faqat raqamlar va tool nomlari.
+ * odatda faqat AgentHub bilan bog'liq turn'lar (mention uyg'otgan yoki mcp__agenthub tool'i ishlatilgan).
+ * To'liq hisob (ixtiyoriy, faqat shu kompyuter egasi yoqadi): --install --track yoki AGENTHUB_TRACK=all —
+ * barcha turn'lar (subagentlar ham), har model alohida. Model buni ko'rmaydi (stdout/stderr'ga hech narsa
+ * chiqmaydi) → 0 token. MATN YUBORILMAYDI: faqat model nomi, raqamlar, tool nomlari soni va papka NOMI (yo'li emas).
  *
  * Token: env AGENTHUB_URL/AGENTHUB_TOKEN → .mcp.json (joriy papka) → ~/.claude.json (claude mcp add: global yoki
  * shu papka; HTTP yoki stdio) → ~/.config/agenthub.json.  Diagnostika: AGENTHUB_WAIT_LOG=<fayl>.
  */
 import {
-  appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync,
+  appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync,
+  writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const VERSION = "0.4.3";
+const VERSION = "0.5.0";
 const POLL_S = 50;                 // hub long-poll (server eng ko'p 55)
 const MAX_TEXT = 1800;             // Claude'ga ko'rsatiladigan matn chegarasi
 const BUSY_STALE_MS = 30 * 60_000; // Esc bilan to'xtatilsa Stop kelmasligi mumkin — eski "band" belgisi hisobga olinmaydi
+const BUSY_QUIET_MS = 10 * 60_000; // "band", lekin transkript 10 daqiqa jim — Esc bilan to'xtatilgan deb hisoblanadi
 const STATE_DIR = join(tmpdir(), "agenthub-wait");
 
 const args = process.argv.slice(2);
 const MODES = ["stop", "busy", "check", "install", "uninstall"];
 const mode = MODES.find((m) => args.includes(`--${m}`)) || "wait";
+// to'liq hisob: hook buyrug'ida --track (o'rnatishda tanlanadi) yoki env. Hub buni yoqa olmaydi — faqat shu kompyuterda.
+const TRACK = args.includes("--track") || ["all", "1", "true"].includes(String(process.env.AGENTHUB_TRACK || "").toLowerCase());
 
 function log(msg) {
   const f = process.env.AGENTHUB_WAIT_LOG;
@@ -99,7 +105,16 @@ function alive(pid) {
   if (!pid) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
-const isBusy = (s) => !!s.busy && Date.now() - (s.busySince || 0) < BUSY_STALE_MS;
+/** Claude hozir ishlayaptimi. Esc bilan to'xtatilsa Stop kelmaydi va "band" qolib ketadi — shuning uchun:
+ *  30 daqiqadan eski "band" hisob emas; transkript (va "band" belgisi) 10 daqiqa jim bo'lsa ham hisob emas. */
+function isBusy(s) {
+  if (!s.busy) return false;
+  const since = s.busySince || 0;
+  if (Date.now() - since >= BUSY_STALE_MS) return false;
+  let last = since;
+  try { if (s.tpath) last = Math.max(last, statSync(s.tpath).mtimeMs); } catch { /* */ }
+  return Date.now() - last < BUSY_QUIET_MS;
+}
 /** Sessiya tirikmi: kutuvchisi ishlayapti yoki Claude hozir javob yozyapti. Fayl yo'q (SessionEnd) — yo'q. */
 function sessionAlive(sid) {
   if (!sid || !existsSync(sessPath(sid))) return false;
@@ -158,12 +173,13 @@ function install(remove) {
   } else {
     const fwd = (p) => p.replace(/\\/g, "/");
     const cmd = `"${fwd(process.execPath)}" "${fwd(resolve(process.argv[1]))}"`;
+    const cmdTrack = TRACK ? `${cmd} --track` : cmd;
     const add = (ev, c, rewake) => {
       settings.hooks ||= {};
       (settings.hooks[ev] ||= []).push({ hooks: [{ type: "command", command: c, ...(rewake ? { asyncRewake: true } : {}) }] });
     };
-    add("SessionStart", cmd, true);
-    add("Stop", cmd, true);
+    add("SessionStart", cmdTrack, true);
+    add("Stop", cmdTrack, true);
     add("UserPromptSubmit", `${cmd} --busy`, false);
     add("SessionEnd", `${cmd} --stop`, false);
     settings.permissions ||= {};
@@ -182,7 +198,11 @@ function install(remove) {
   writeFileSync(mp, md);
 
   if (remove) console.log(`✅ AgentHub avto-javob olib tashlandi (${sp}, ${mp}).`);
-  else console.log(`✅ O'rnatildi: hook'lar va ruxsat → ${sp}\n   qoida → ${mp}\n   Claude Code'ni qayta oching. Tekshirish: node "${resolve(process.argv[1])}" --check`);
+  else console.log(`✅ O'rnatildi: hook'lar va ruxsat → ${sp}\n   qoida → ${mp}\n` +
+    (TRACK ? `   📊 To'liq hisob YOQILDI: barcha Claude Code so'rovlarining modeli va tokenlari hub'ga ketadi (matn emas).\n` +
+             `      O'chirish: --install ni --track siz qayta bajaring.\n`
+           : `   Token hisobi: faqat AgentHub bilan bog'liq so'rovlar. Hammasini hisoblash uchun: --install --track\n`) +
+    `   Claude Code'ni qayta oching. Tekshirish: node "${resolve(process.argv[1])}" --check`);
   return 0;
 }
 
@@ -197,70 +217,124 @@ async function post(base, headers, body) {
 }
 
 const fileSize = (p) => { try { return statSync(p).size; } catch { return -1; } };
+const baseName = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop().slice(0, 80) || null;
+const MODEL_RX = /^[\w.:@\[\]-]{1,64}$/;
+const TOOL_RX = /^[\w.:-]{1,64}$/;
 
-/** Transkriptning yangi qismini (oxirgi o'qilgan joydan) o'qiydi, AgentHub bilan bog'liq so'rovlarning usage'ini yig'adi. */
-function collectTurn(input, sid) {
-  const tp = input.transcript_path;
-  if (!tp) return null;
-  const s = readSess(sid);
-  let pos = s.tpath === tp ? s.tpos || 0 : 0;
-  const size = fileSize(tp);
-  if (size < 0) return null;
-  if (size < pos) pos = 0;
-  if (size === pos) { writeSess(sid, { woke: null }); return null; }
+/** Fayldagi yangi to'liq qatorlar (pos'dan keyin). Qaytaradi: [qatorlar, yangi pos]. */
+function readNew(path, pos) {
+  const size = fileSize(path);
+  if (size < 0) return [[], pos];
+  if (size < pos) pos = 0;                                  // fayl qisqargan (qayta yozilgan)
+  if (size === pos) return [[], pos];
   const buf = Buffer.alloc(size - pos);
-  const fd = openSync(tp, "r");
+  const fd = openSync(path, "r");
   try { readSync(fd, buf, 0, buf.length, pos); } finally { closeSync(fd); }
   const nl = buf.lastIndexOf(10);
-  if (nl < 0) return null;                                  // to'liq qator hali yo'q
-  writeSess(sid, { tpath: tp, tpos: pos + nl + 1, woke: null });
+  if (nl < 0) return [[], pos];                             // to'liq qator hali yo'q
+  return [buf.subarray(0, nl + 1).toString("utf8").split("\n"), pos + nl + 1];
+}
 
-  const reqs = new Map();                                   // message.id → bitta API so'rovi
-  let t0 = 0, t1 = 0;
-  for (const line of buf.subarray(0, nl + 1).toString("utf8").split("\n")) {
+/** Subagent transkriptlari: <sessiya>.jsonl yonidagi <sessiya>/subagents/*.jsonl */
+function subagentFiles(tp) {
+  const dir = join(tp.replace(/\.jsonl$/, ""), "subagents");
+  try { return readdirSync(dir).filter((n) => n.endsWith(".jsonl")).map((n) => join(dir, n)); } catch { return []; }
+}
+
+/** SessionStart: eski yozuvlar hisobga olinmaydi — hamma fayllar oxiridan boshlanadi. */
+function markStart(sid, tp) {
+  const spos = {};
+  if (tp) for (const f of subagentFiles(tp)) spos[baseName(f)] = Math.max(0, fileSize(f));
+  writeSess(sid, { tpath: tp, tpos: Math.max(0, tp ? fileSize(tp) : 0), spos, woke: null });
+}
+
+/** API so'rovlari (message.id bo'yicha bittadan): model, usage, chaqirilgan tool nomlari. */
+function parseRequests(lines, reqs, sub, times) {
+  for (const line of lines) {
     if (!line) continue;
     let e;
     try { e = JSON.parse(line); } catch { continue; }
     const ts = Date.parse(e.timestamp || "");
-    if (ts) { t0 ||= ts; t1 = ts; }
+    if (ts && !sub) { times.t0 ||= ts; times.t1 = ts; }
     const m = e.message;
     if (e.type !== "assistant" || !m?.usage || m.model === "<synthetic>") continue;
-    const id = m.id || e.uuid;
-    const r = reqs.get(id) || { tools: [] };
+    const id = (sub ? "s:" : "") + (m.id || e.uuid);
+    const r = reqs.get(id) || { tools: [], sub };
     r.usage = m.usage; r.model = m.model;
     for (const c of m.content || []) if (c?.type === "tool_use" && c.name) r.tools.push(c.name);
     reqs.set(id, r);
   }
-  const all = [...reqs.entries()];
-  const woke = !!s.woke;
-  // uyg'otilgan turn — hammasi AgentHub uchun; oddiy turn — faqat agenthub tool'ini chaqirgan so'rov va undan keyingisi
-  const pick = new Set();
-  all.forEach(([, r], i) => {
-    if (woke || r.tools.some((t) => t.startsWith("mcp__agenthub__"))) { pick.add(i); if (!woke && i + 1 < all.length) pick.add(i + 1); }
-  });
-  if (!pick.size) return null;
-  const sum = { input: 0, output: 0, cache_read: 0, cache_write_5m: 0, cache_write_1h: 0, thinking: 0 };
-  const tools = {}, models = {};
-  let key = null;
-  for (const i of [...pick].sort((a, b) => a - b)) {
-    const [id, r] = all[i], u = r.usage;
-    key ||= id;
-    sum.input += u.input_tokens || 0;
-    sum.output += u.output_tokens || 0;
-    sum.cache_read += u.cache_read_input_tokens || 0;
-    const cc = u.cache_creation;
-    if (cc && (cc.ephemeral_5m_input_tokens != null || cc.ephemeral_1h_input_tokens != null)) {
-      sum.cache_write_5m += cc.ephemeral_5m_input_tokens || 0;
-      sum.cache_write_1h += cc.ephemeral_1h_input_tokens || 0;
-    } else sum.cache_write_5m += u.cache_creation_input_tokens || 0;
-    sum.thinking += u.output_tokens_details?.thinking_tokens || 0;
-    for (const t of r.tools) tools[t] = (tools[t] || 0) + 1;
-    models[r.model] = (models[r.model] || 0) + 1;
+}
+
+function collectTurn(input, sid) {
+  const tp = input.transcript_path;
+  if (!tp) return null;
+  const s = readSess(sid);
+  const [lines, tpos] = readNew(tp, s.tpath === tp ? s.tpos || 0 : 0);
+  // subagentlar: o'z offset'lari (yangi fayl — boshidan). Har doim suriladi, yuborilmasa ham — keyin eski narsa ketmasin.
+  const spos = { ...(s.tpath === tp ? s.spos || {} : {}) };
+  const subLines = [];
+  for (const f of subagentFiles(tp)) {
+    const [ls, p] = readNew(f, spos[baseName(f)] || 0);
+    spos[baseName(f)] = p;
+    subLines.push(...ls);
   }
-  const model = Object.entries(models).sort((a, b) => b[1] - a[1])[0]?.[0];
+  writeSess(sid, { tpath: tp, tpos, spos, woke: null });
+
+  const reqs = new Map();
+  const times = { t0: 0, t1: 0 };
+  parseRequests(lines, reqs, false, times);
+  const main = [...reqs.entries()];
+  const woke = !!s.woke;
+  const usedHub = main.some(([, r]) => r.tools.some((t) => t.startsWith("mcp__agenthub__")));
+
+  // Odatda: uyg'otilgan turn — hammasi; oddiy turn — faqat agenthub tool'ini chaqirgan so'rov va undan keyingisi.
+  // To'liq hisob (TRACK): turn'ning hamma so'rovlari + subagentlar.
+  let pick;
+  if (TRACK || woke) {
+    parseRequests(subLines, reqs, true, times);
+    pick = [...reqs.values()];
+  } else {
+    const idx = new Set();
+    main.forEach(([, r], i) => {
+      if (r.tools.some((t) => t.startsWith("mcp__agenthub__"))) { idx.add(i); if (i + 1 < main.length) idx.add(i + 1); }
+    });
+    pick = [...idx].sort((a, b) => a - b).map((i) => main[i][1]);
+  }
+  if (!pick.length) return null;
+
+  const zero = () => ({ requests: 0, input: 0, output: 0, cache_read: 0, cache_write_5m: 0, cache_write_1h: 0, thinking: 0 });
+  const sum = zero(), byModel = {}, tools = {};
+  let subReqs = 0;
+  for (const r of pick) {
+    const u = r.usage;
+    const model = MODEL_RX.test(String(r.model || "")) ? r.model : "?";
+    const add = (o) => {
+      o.requests += 1;
+      o.input += u.input_tokens || 0;
+      o.output += u.output_tokens || 0;
+      o.cache_read += u.cache_read_input_tokens || 0;
+      const cc = u.cache_creation;
+      if (cc && (cc.ephemeral_5m_input_tokens != null || cc.ephemeral_1h_input_tokens != null)) {
+        o.cache_write_5m += cc.ephemeral_5m_input_tokens || 0;
+        o.cache_write_1h += cc.ephemeral_1h_input_tokens || 0;
+      } else o.cache_write_5m += u.cache_creation_input_tokens || 0;
+      o.thinking += u.output_tokens_details?.thinking_tokens || 0;
+    };
+    add(sum);
+    add(byModel[model] ||= zero());
+    if (r.sub) subReqs += 1;
+    // faqat tool NOMI (argumentlar, buyruqlar, fayl yo'llari — yo'q)
+    for (const t of r.tools) if (TOOL_RX.test(t) && (t in tools || Object.keys(tools).length < 40)) tools[t] = (tools[t] || 0) + 1;
+  }
+  const models = Object.entries(byModel).map(([model, v]) => ({ model, ...v })).sort((a, b) => b.output - a.output || b.requests - a.requests);
+  const { requests, ...tok } = sum;
   return {
-    event: "turn", session_id: sid, trigger: woke ? "wake" : "user", model, requests: pick.size, ...sum, tools, key,
-    duration_ms: t1 && t0 ? t1 - t0 : 0, cwd: input.cwd,
+    event: "turn", session_id: sid, trigger: woke ? "wake" : "user",
+    scope: woke ? "turn" : usedHub ? "agenthub" : "other", track: TRACK,
+    model: models[0]?.model, models: models.slice(0, 10), requests, ...tok, sub_requests: subReqs, tools,
+    key: [...reqs.keys()][0] || null,
+    duration_ms: times.t1 && times.t0 ? times.t1 - times.t0 : 0, cwd: baseName(input.cwd),
   };
 }
 
@@ -302,6 +376,9 @@ async function main() {
       const r = await fetch(`${base}/api/me`, { headers, signal: AbortSignal.timeout(10000) });
       const me = r.ok ? await r.json() : null;
       console.log(me ? `✅ ${base} — agent: ${me.name}` : `❌ ${base} — HTTP ${r.status}`);
+      const hooks = JSON.stringify(readJson(join(homedir(), ".claude", "settings.json"))?.hooks?.Stop || []);
+      if (me) console.log(hooks.includes("agenthub-wait") && hooks.includes("--track") || TRACK
+        ? "📊 To'liq token hisobi: YOQILGAN (barcha so'rovlar, matnsiz)" : "📊 Token hisobi: faqat AgentHub so'rovlari (to'liq: --install --track)");
       return me ? 0 : 1;
     } catch (e) {
       console.log(`❌ ${base} — ulanib bo'lmadi: ${e.message}`);
@@ -311,9 +388,8 @@ async function main() {
 
   // Faollik: SessionStart — eski transkript hisobga olinmaydi; Stop — shu turn'ning AgentHub qismini yuboramiz
   if (input.hook_event_name === "SessionStart") {
-    const size = input.transcript_path ? fileSize(input.transcript_path) : -1;
-    writeSess(sid, { tpath: input.transcript_path, tpos: Math.max(0, size), woke: null });
-    await post(base, headers, { event: "session_start", session_id: sid, source: input.source, cwd: input.cwd });
+    markStart(sid, input.transcript_path);
+    await post(base, headers, { event: "session_start", session_id: sid, source: input.source, cwd: baseName(input.cwd), track: TRACK });
   } else if (input.hook_event_name === "Stop") {
     try {
       const turn = collectTurn(input, sid);

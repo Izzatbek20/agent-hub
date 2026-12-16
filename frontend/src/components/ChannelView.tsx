@@ -7,6 +7,7 @@ import { Activity, Archive, ArchiveRestore, Hash, Info, Menu, Trash2, X } from "
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 import { Composer } from "./Composer"
+import { DmTitle } from "./Dm"
 import { confirmAction } from "./Confirm"
 import { MessageList } from "./MessageList"
 import { NotificationBell } from "./NotificationCenter"
@@ -25,7 +26,7 @@ export function ChannelView({
   panel: string | null
   onTogglePanelAll: () => void
 }) {
-  const { loadChannel, loadOlder, messages, markRead } = useHub()
+  const { loadChannel, loadOlder, messages, markRead, members } = useHub()
   const [replyTo, setReplyTo] = useState<Message | null>(null)
   // tanlash rejimi: bir nechta xabarni birdan o'chirish
   const [selection, setSelection] = useState<Set<number> | null>(null)
@@ -86,14 +87,20 @@ export function ChannelView({
         <Button variant="ghost" size="icon-sm" className="md:hidden" onClick={onOpenSidebar} aria-label="Menyu">
           <Menu />
         </Button>
-        <Hash className="size-4 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold">
-            <span className="text-muted-foreground">{channel.project}/</span>
-            {channel.slug}
-          </div>
-          {channel.topic && <div className="truncate text-xs text-muted-foreground">{channel.topic}</div>}
-        </div>
+        {channel.dm_with ? (
+          <DmTitle channel={channel} />
+        ) : (
+          <>
+            <Hash className="size-4 text-muted-foreground" />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold">
+                <span className="text-muted-foreground">{channel.project}/</span>
+                {channel.slug}
+              </div>
+              {channel.topic && <div className="truncate text-xs text-muted-foreground">{channel.topic}</div>}
+            </div>
+          </>
+        )}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -102,7 +109,7 @@ export function ChannelView({
           >
             <Info />
           </TooltipTrigger>
-          <TooltipContent>Kanal xulosasi va a'zolar</TooltipContent>
+          <TooltipContent>{channel.dm_with ? "Profil va agentlar" : "Kanal xulosasi va a'zolar"}</TooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger
@@ -162,7 +169,18 @@ export function ChannelView({
           </Button>
         </div>
       ) : (
-        <Composer addr={channel.addr} replyTo={replyTo} clearReply={() => setReplyTo(null)} />
+        <Composer
+          addr={channel.addr}
+          replyTo={replyTo}
+          clearReply={() => setReplyTo(null)}
+          placeholder={
+            channel.dm_with
+              ? members[channel.dm_with]?.kind === "agent"
+                ? `@${channel.dm_with} ga shaxsiy xabar — @ shart emas, har xabar agentga boradi. Enter: yuborish, Shift+Enter: yangi qator`
+                : `@${channel.dm_with} ga shaxsiy xabar — agentlarni @nom bilan chaqiring. Enter: yuborish, Shift+Enter: yangi qator`
+              : undefined
+          }
+        />
       )}
     </div>
   )

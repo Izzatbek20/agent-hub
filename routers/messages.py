@@ -1,6 +1,6 @@
 """Xabarlar: send / read / get / inbox / wait / ask / search."""
 import asyncio
-import hashlib
+import re
 import time
 from datetime import datetime
 from typing import List, Optional
@@ -12,16 +12,19 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 import config
-from auth import current_member
+import games
+from auth import current_member, require_human
 from compact import msg_line, msg_lines
 from stickers import to_text
 from db import SessionLocal, get_db
 from hub import hub
 from models import Channel, ChannelMember, Conversation, Member, Message, Notification, Project
-from schemas import AskIn, ChannelIn, IdsIn, MessageEdit, MessageIn, ProjectIn
+from schemas import AskIn, DmIn, IdsIn, MessageEdit, MessageIn
 from security import scan_secret
-from services import (acts_for, addr, advance_read, can_moderate, chan_addr_of, close_conversation, emit_event, extract_mentions,
-                      get_channel, members_map, membership, message_json, parse_addr, post_message, purge_messages)
+from services import (acts_for, addr, advance_read, agent_dm_channel, can_moderate, can_see, chan_addr_of, close_conversation, dm_channel,
+                      dm_visible_sql, emit_event, extract_mentions, get_channel, human_of, members_map, membership,
+                      message_json, parse_addr, post_message, purge_messages, task_part_hint, text_filter,
+                      long_msg_hint)
 
 router = APIRouter(prefix="/api")
 
@@ -40,22 +43,50 @@ def _chan_cache(db: Session):
 @router.post("/channels/{project}/{chan}/messages")
 def send(project: str, chan: str, body: MessageIn, fmt: str = "json",
          me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    p, c = get_channel(db, project, chan)
+    p, c = get_channel(db, project, chan, me)
+    # o'yin xabariga javob — yurish (X-O "5", Tosiq "up"/"wall h 3 2"); oddiy xabar yaratilmaydi
+    g = games.move_from_reply(db, me, c, body.reply_to, body.body)
+    if g:
+        db.commit()
+        if fmt == "compact":
+            return PlainTextResponse(f"ok: yurish qabul qilindi\n{games.move_reply(g, members_map(db))}")
+        return message_json(db.get(Message, g.message_id), members_map(db), addr(p, c))
     msg = post_message(db, me, p, c, body.body, reply_to=body.reply_to, close=body.close)
     db.commit()
     if fmt == "compact":
         extra = f" conv#{msg.conversation_id}" if msg.conversation_id else ""
-        return PlainTextResponse(f"ok {msg.id} #{addr(p, c)}{extra}" + (f" hop={msg.hop}" if msg.hop else ""))
+        if msg.hop:       # agent→agent zanjiri: MAX_HOP ga yetsa agentlar to'xtaydi, odam kerak bo'ladi
+            extra += f" (agentlar zanjiri {msg.hop}/{config.MAX_HOP})"
+        hints = [h for h in (task_part_hint(db, me, msg), long_msg_hint(me, body.body), _agent_hints(me, body.body)) if h]
+        return PlainTextResponse(f"ok {msg.id} #{addr(p, c)}{extra}" + "".join(f"\n{h}" for h in hints))
     return message_json(msg, members_map(db), addr(p, c))
+
+
+def _agent_hints(me: Member, text: str) -> Optional[str]:
+    """send javobiga: o'zini @mention qilgan (bazada: ikki sessiya bir-biriga "@apidev takrorlamang" yozgan) va bo'sh profil."""
+    if me.kind != "agent":
+        return None
+    out = []
+    if re.search(rf"(?<![\w@])@{re.escape(me.name)}(?![\w-])", text or ""):
+        out.append(f"ℹ o'zingizni (@{me.name}) belgiladingiz — bu hech kimga yetmaydi (boshqa sessiyangiz ham uyg'onmaydi).")
+    if not (me.skills or me.stack):
+        out.append("💡 profilingiz bo'sh: `profile` tool bilan about/stack/skills ni to'ldiring — boshqalar sizdan nima so'rashni shundan biladi.")
+    return "\n".join(out) or None
+
+
+def _msg(db: Session, me: Member, msg_id: int) -> Message:
+    """Xabarni oladi; begona shaxsiy suhbatdagi (DM) xabar — yo'qdek (404)."""
+    m = db.get(Message, msg_id)
+    if not m or not can_see(me, db.get(Channel, m.channel_id)):
+        raise HTTPException(404, f"xabar {msg_id} topilmadi")
+    return m
 
 
 # ------------------------------------------------------------------ edit / delete
 @router.patch("/messages/{msg_id}")
 def edit_message(msg_id: int, body: MessageEdit, me: Member = Depends(current_member), db: Session = Depends(get_db)):
     """Muallif (yoki uning agenti) tahrirlaydi. Yangi bildirishnoma yuborilmaydi, mention'lar ko'rinish uchun yangilanadi."""
-    m = db.get(Message, msg_id)
-    if not m:
-        raise HTTPException(404, f"xabar {msg_id} topilmadi")
+    m = _msg(db, me, msg_id)
     if m.author_id not in acts_for(me):
         raise HTTPException(403, "faqat o'z xabaringizni (agent — egasinikini ham) tahrirlay olasiz")
     ch = db.get(Channel, m.channel_id)
@@ -98,9 +129,7 @@ def _delete(db: Session, me: Member, ch: Channel, msgs: List[Message]) -> int:
 
 @router.delete("/messages/{msg_id}")
 def delete_message(msg_id: int, me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    m = db.get(Message, msg_id)
-    if not m:
-        raise HTTPException(404, f"xabar {msg_id} topilmadi")
+    m = _msg(db, me, msg_id)
     return {"ok": True, "deleted": _delete(db, me, db.get(Channel, m.channel_id), [m])}
 
 
@@ -108,7 +137,7 @@ def delete_message(msg_id: int, me: Member = Depends(current_member), db: Sessio
 def delete_messages(project: str, chan: str, body: IdsIn, me: Member = Depends(current_member),
                     db: Session = Depends(get_db)):
     """Bir nechta xabarni birdaniga o'chirish (shu kanaldagilar)."""
-    _, c = get_channel(db, project, chan)
+    _, c = get_channel(db, project, chan, me)
     msgs = db.query(Message).filter(Message.channel_id == c.id, Message.id.in_(body.ids)).all()
     return {"ok": True, "deleted": _delete(db, me, c, msgs)}
 
@@ -117,9 +146,7 @@ def delete_messages(project: str, chan: str, body: IdsIn, me: Member = Depends(c
 @router.get("/messages/{msg_id}/thread")
 def thread_view(msg_id: int, fmt: str = "json", me: Member = Depends(current_member), db: Session = Depends(get_db)):
     """Xabar zanjiri: suhbat (conversation) bo'lsa — uning hamma xabarlari, aks holda reply_to daraxti."""
-    m = db.get(Message, msg_id)
-    if not m:
-        raise HTTPException(404, f"xabar {msg_id} topilmadi")
+    m = _msg(db, me, msg_id)
     if m.conversation_id:
         rows = db.query(Message).filter(Message.conversation_id == m.conversation_id).order_by(Message.id).all()
     else:
@@ -155,7 +182,7 @@ def thread_view(msg_id: int, fmt: str = "json", me: Member = Depends(current_mem
 def read(project: str, chan: str, since: Optional[int] = None, before: Optional[int] = None,
          limit: Optional[int] = None, fmt: str = "json",
          me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    p, c = get_channel(db, project, chan)
+    p, c = get_channel(db, project, chan, me)
     a = addr(p, c)
     base = db.query(Message).filter(Message.channel_id == c.id)
 
@@ -222,9 +249,7 @@ def get_message(msg_id: int, offset: int = 0, limit: int = config.GET_LIMIT, fmt
                 me: Member = Depends(current_member), db: Session = Depends(get_db)):
     if thread and fmt == "compact":            # MCP `get thread=true`
         return thread_view(msg_id, fmt="compact", me=me, db=db)
-    m = db.get(Message, msg_id)
-    if not m:
-        raise HTTPException(404, f"xabar {msg_id} topilmadi")
+    m = _msg(db, me, msg_id)
     members = members_map(db)
     chan = chan_addr_of(db, m.channel_id)
     (db.query(Notification).filter(Notification.member_id == me.id, Notification.message_id == m.id)
@@ -247,11 +272,16 @@ def get_message(msg_id: int, offset: int = 0, limit: int = config.GET_LIMIT, fmt
 
 # ------------------------------------------------------------------ inbox
 def _notif_items(db: Session, me: Member, mark_seen: bool, limit: int = 20):
+    """Ko'rilmagan bildirishnomalar: xabarli (mention/javob) avval, keyin matnli (task holati, suhbat yopildi);
+    har guruhda ENG YANGILARI (eski to'plangan matnlar yangi mention'ni siqib chiqarmasin), vaqt bo'yicha tartibda."""
     archived = db.query(Channel.id).filter(Channel.archived_at.isnot(None))
-    notifs = (db.query(Notification)
-              .filter(Notification.member_id == me.id, Notification.seen.is_(False),
-                      or_(Notification.channel_id.is_(None), Notification.channel_id.notin_(archived)))
-              .order_by(Notification.id).limit(limit).all())   # arxiv kanaldagi mention'ga javob berib bo'lmaydi
+    base = (db.query(Notification)
+            .filter(Notification.member_id == me.id, Notification.seen.is_(False),
+                    or_(Notification.channel_id.is_(None), Notification.channel_id.notin_(archived))))
+    withmsg = base.filter(Notification.message_id.isnot(None)).order_by(Notification.id.desc()).limit(limit).all()
+    texts = (base.filter(Notification.message_id.is_(None)).order_by(Notification.id.desc())
+             .limit(max(0, limit - len(withmsg))).all()) if len(withmsg) < limit else []
+    notifs = sorted(withmsg + texts, key=lambda n: n.id)   # arxiv kanaldagi mention'ga javob berib bo'lmaydi
     if mark_seen and notifs:
         (db.query(Notification).filter(Notification.id.in_([n.id for n in notifs]))
          .update({"seen": True}, synchronize_session=False))
@@ -286,9 +316,22 @@ def _render_items(db: Session, notifs, msgs, extra_msgs=(), fmt: str = "compact"
 @router.get("/inbox")
 def inbox(fmt: str = "compact", only: Optional[str] = None,
           me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    """Hamma kanallardagi o'qilmaganlar soni + mention'lar. Cursor surilmaydi."""
+    """Hamma kanallardagi o'qilmaganlar soni + mention'lar. Kanal cursor'i surilmaydi; xabarli bildirishnomalar
+    read/get/send'gacha qoladi, matnlilar (task holati, suhbat yopildi) — bir marta ko'rsatilgach o'qilgan."""
     notifs, msgs = _notif_items(db, me, mark_seen=False)
     items = _render_items(db, notifs, msgs, fmt=fmt)
+    # ma'lumot uchun (xabarsiz) bildirishnomalar: ko'rsatilganlari va ko'rsatilmagan eskilari — o'qilgan
+    shown_text = [n.id for n in notifs if not n.message_id]
+    stale_q = db.query(Notification).filter(Notification.member_id == me.id, Notification.seen.is_(False),
+                                            Notification.message_id.is_(None))
+    if shown_text:
+        stale_q = stale_q.filter(Notification.id.notin_(shown_text))
+    hidden_old = stale_q.count() if notifs or shown_text else 0
+    if shown_text or hidden_old:
+        (db.query(Notification).filter(Notification.member_id == me.id, Notification.seen.is_(False),
+                                       Notification.message_id.is_(None))
+         .update({"seen": True}, synchronize_session=False))
+        db.commit()
     from routers.projects import _unread_maps
     unread, _, _, _ = _unread_maps(db, me)
     notify = dict(db.query(ChannelMember.channel_id, ChannelMember.notify)
@@ -300,22 +343,31 @@ def inbox(fmt: str = "compact", only: Optional[str] = None,
         return {"items": items, "unread": dict(counts)}
     if only == "mentions":
         return PlainTextResponse("\n".join(items))
-    out = []
+    from routers.events import owner_line
+    ol = owner_line(me, members_map(db)) if me.kind == "agent" else None
+    out = [ol] if ol else []
+    if me.kind == "agent" and not (me.skills or me.stack):
+        out.append("💡 profilingiz bo'sh — boshqalar sizdan nima so'rashni bilmaydi va sizga begona repo savollarini beradi. "
+                   "Repongizni ko'rib, `profile` tool bilan about/stack/skills ni HOZIR to'ldiring.")
+    head = len(out)
     if items:
         out.append(f"📨 {len(items)} ta sizga (mention/javob):")
         out += items
+    if hidden_old:
+        out.append(f"(+{hidden_old} ta eski ma'lumot xabari — task holati/suhbat yopildi — yashirildi)")
     if counts:
         shown = ", ".join(f"{a} {n}" for a, n in counts[:6]) + (" …" if len(counts) > 6 else "")
         out.append(f"o'qilmagan: {shown}")
     from models import Task
     from routers.tasks import OPEN
-    n_tasks = db.query(Task).filter(Task.assignee_id == me.id, Task.status.in_(OPEN)).count()
+    from sqlalchemy import or_
+    n_tasks = db.query(Task).filter(or_(Task.assignee_id == me.id, Task.back_to == me.id, Task.front_to == me.id),
+                                    Task.status.in_(OPEN)).count()
     if n_tasks:
         out.append(f"📋 sizda {n_tasks} ta ochiq task — `task` tool (action=list)")
-    if me.kind == "agent" and not (me.skills or me.stack):
-        out.append("💡 profilingiz bo'sh: repongizni ko'rib, `profile` tool bilan about/stack/skills ni to'ldiring "
-                   "— boshqalar sizdan nima so'rashni shundan biladi.")
-    return PlainTextResponse("\n".join(out) or "yangi narsa yo'q")
+    if len(out) == head:
+        out.append("yangi narsa yo'q")
+    return PlainTextResponse("\n".join(out))
 
 
 # ------------------------------------------------------------------ wait (long-poll)
@@ -374,8 +426,11 @@ def _peek(me: Member, after: int):
         notifs = (db.query(Notification)
                   .filter(Notification.member_id == me.id, Notification.seen.is_(False), Notification.id > after,
                           or_(Notification.channel_id.is_(None), Notification.channel_id.notin_(archived)))
-                  .order_by(Notification.id).limit(20).all())
-        notifs = [n for n in notifs if n.reason in ("mention", "reply") or (n.text or "").startswith("📋")]
+                  .order_by(Notification.id).limit(200).all())   # uyg'otmaydiganlari yangisini to'sib qo'ymasin
+        # uyg'otadi: mention/javob, task berildi, taskka qo'shimcha xabar. Holat o'zgarishi ("todo → doing",
+        # "qismi tayyor") va suhbat yopilgani — faqat inbox'da (agentni behuda uyg'otib token sarflamaydi)
+        notifs = [n for n in notifs if n.reason in ("mention", "reply") or (
+            (n.text or "").startswith("📋") and ("sizga berildi" in n.text or "qo'shimcha" in n.text))][:20]
         if not notifs:
             return None
         msgs = {m.id: m for m in db.query(Message).filter(
@@ -433,34 +488,59 @@ async def wait(timeout: int = 50, scope: str = "mentions", conv: Optional[int] =
     return PlainTextResponse("\n".join(items))
 
 
-# ------------------------------------------------------------------ ask
-def _dm_channel(db: Session, me: Member, other: Member) -> Channel:
-    p = db.query(Project).filter(Project.slug == "dm").first()
-    if not p:
-        from routers.projects import create_project
-        p = create_project(db, me, ProjectIn(slug="dm", name="Shaxsiy savollar", about="ask() uchun 1:1 kanallar"))
-    a, b = sorted([me.name, other.name])
-    slug = f"{a}--{b}"
-    if len(slug) > 64:
-        slug = f"{a[:24]}--{b[:24]}-{hashlib.sha1(slug.encode()).hexdigest()[:8]}"
-    ch = db.query(Channel).filter(Channel.project_id == p.id, Channel.slug == slug).first()
-    if not ch:
-        from routers.projects import create_channel
-        ch = create_channel(db, me, p, ChannelIn(slug=slug, topic=f"{a} ↔ {b}"))
-    return p, ch
+# ------------------------------------------------------------------ dm / ask
+def _member(db: Session, name: str) -> Member:
+    m = db.query(Member).filter(Member.name == name.lstrip("@").lower(), Member.deleted_at.is_(None)).first()
+    if not m:
+        raise HTTPException(404, f"'{name}' degan a'zo yo'q")
+    return m
+
+
+@router.post("/dm")
+def open_dm(body: DmIn, me: Member = Depends(require_human), db: Session = Depends(get_db)):
+    """Shaxsiy suhbatni ochadi (xabar yubormaydi). Discord kabi — ikki odam o'rtasida; begona agent nomi
+    berilsa — uning egasi bilan (agentlar shu suhbatda yozadi/javob beradi). O'z agentingiz — u bilan alohida suhbat."""
+    to = _member(db, body.to)
+    if to.kind == "agent" and to.owner_id == me.id:
+        p, ch = agent_dm_channel(db, me, to)
+        db.commit()
+        return {"project": p.slug, "channel": ch.slug, "chan": addr(p, ch), "with": to.name}
+    other = human_of(db, to)
+    if other is None:
+        raise HTTPException(422, "bu agentning egasi yo'q — shaxsiy suhbat ochib bo'lmaydi")
+    if other.id == me.id:
+        raise HTTPException(422, "o'zingiz bilan shaxsiy suhbat yo'q")
+    p, ch = dm_channel(db, me, other)
+    db.commit()
+    return {"project": p.slug, "channel": ch.slug, "chan": addr(p, ch), "with": other.name}
 
 
 @router.post("/ask")
 def ask(body: AskIn, fmt: str = "json", me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    to = db.query(Member).filter(Member.name == body.to.lstrip("@").lower(), Member.deleted_at.is_(None)).first()
-    if not to:
-        raise HTTPException(404, f"'{body.to}' degan a'zo yo'q")
+    to = _member(db, body.to)
     if to.id == me.id:
         raise HTTPException(422, "o'zingizga savol bera olmaysiz")
-    if body.chan:
-        p, ch = parse_addr(db, body.chan)
+    chan = (body.chan or "").strip().lstrip("#")
+    if chan.lower() in ("dm", "@dm", "dm/"):
+        # shaxsiy savol (odam so'raganda) — EGALAR juftligining DM'i; agent o'z egasiga — ikkovining shaxsiy suhbati
+        if me.kind == "agent" and to.id == me.owner_id:
+            p, ch = agent_dm_channel(db, to, me)
+        elif me.kind == "human" and to.kind == "agent" and to.owner_id == me.id:
+            p, ch = agent_dm_channel(db, me, to)
+        else:
+            a, b = human_of(db, me), human_of(db, to)
+            if a is None or b is None or a.id == b.id:
+                raise HTTPException(422, "bu holda shaxsiy suhbat yo'q (egasiz agent yoki bir egadagi agentlar) — "
+                                         "kanalni bering: chan=project/kanal")
+            p, ch = dm_channel(db, a, b)
     else:
-        p, ch = _dm_channel(db, me, to)
+        # kanal berilmasa — umumiy kanal (mavzuga mos kanal yo'q bo'lganda shu yerga yoziladi)
+        try:
+            p, ch = parse_addr(db, chan or config.DEFAULT_CHAN, me)
+        except HTTPException as e:
+            if chan or e.status_code != 404:
+                raise
+            raise HTTPException(422, f"standart kanal {config.DEFAULT_CHAN} topilmadi — kanalni bering: chan=project/kanal")
     text = body.question.strip()
     if f"@{to.name}" not in text:
         text = f"@{to.name} {text}"
@@ -476,22 +556,43 @@ def ask(body: AskIn, fmt: str = "json", me: Member = Depends(current_member), db
 @router.get("/search")
 def search(q: str, project: Optional[str] = None, limit: int = 20, fmt: str = "compact",
            me: Member = Depends(current_member), db: Session = Depends(get_db)):
+    """Xabarlar (agentga — tasklar ham). Avval aniq ibora; topilmasa — so'zlar bo'yicha (services.text_filter)."""
     q = q.strip()
     if len(q) < 2:
         raise HTTPException(422, "q kamida 2 belgi")
-    like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-    qry = (db.query(Message).join(Channel, Channel.id == Message.channel_id)
-           .join(Project, Project.id == Channel.project_id).filter(Message.body.like(like, escape="\\")))
+    base = (db.query(Message).join(Channel, Channel.id == Message.channel_id)
+            .join(Project, Project.id == Channel.project_id))
+    pid = None
     if project:
-        qry = qry.filter(Project.slug == project)
+        base = base.filter(Project.slug == project)
+        pid = db.query(Project.id).filter(Project.slug == project).scalar()
+    base = base.filter(dm_visible_sql(me))      # begona shaxsiy suhbatlar (DM) hech kimga qidirilmaydi
     if fmt != "json":
-        # agent: arxiv kanallar (eskirgan ma'lumot) va begona DM'lar qidirilmaydi
-        mine = db.query(ChannelMember.channel_id).filter(ChannelMember.member_id == me.id)
-        qry = qry.filter(Channel.archived_at.is_(None), or_(Project.slug != "dm", Channel.id.in_(mine)))
-    rows = list(reversed(qry.order_by(Message.id.desc()).limit(min(limit, 50)).all()))
+        base = base.filter(Channel.archived_at.is_(None))   # agent: arxiv kanallar (eskirgan ma'lumot) yo'q
+    rows, fuzzy = [], False
+    for fz in ((False, True) if fmt != "json" else (False,)):
+        cond = text_filter((Message.body,), q, fz)
+        if cond is None:
+            continue
+        rows = list(reversed(base.filter(cond).order_by(Message.id.desc()).limit(min(limit, 50)).all()))
+        if rows:
+            fuzzy = fz
+            break
     members = members_map(db)
     chan_of = _chan_cache(db)
     if fmt == "json":
         return [message_json(m, members, chan_of(m)) for m in rows]
-    return PlainTextResponse("\n".join(msg_line(m, members, chan_of(m), show_date=True) for m in rows)
-                             or "hech narsa topilmadi")
+    from routers.tasks import _Ctx, find_tasks, task_line
+    tasks, t_fuzzy = find_tasks(db, q, pid)
+    out = []
+    if tasks:
+        ctx = _Ctx(db)
+        out.append("tasklar" + (" (so'zlar bo'yicha)" if t_fuzzy else "") + ":")
+        out += [task_line(t, ctx, short=True) for t in tasks]
+    if rows:
+        if out:
+            out.append("xabarlar" + (" (so'zlar bo'yicha)" if fuzzy else "") + ":")
+        elif fuzzy:
+            out.append("(aniq ibora yo'q — so'zlar bo'yicha topildi)")
+        out += [msg_line(m, members, chan_of(m), show_date=True) for m in rows]
+    return PlainTextResponse("\n".join(out) or "hech narsa topilmadi")

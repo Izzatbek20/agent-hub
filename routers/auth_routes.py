@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from auth import (check_password_strength, create_session, generate_password, hash_password, hash_token,
-                  raw_token, require_human, throttle, verify_password)
+                  needs_rehash, raw_token, require_human, throttle, verify_dummy, verify_password)
 from db import get_db
 from models import AuthSession, Member
 
@@ -35,10 +35,14 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     if wait:
         raise HTTPException(429, f"Juda ko'p noto'g'ri urinish. {wait // 60 + 1} daqiqadan keyin qayta urinib ko'ring.")
     m = db.query(Member).filter(Member.name == name, Member.kind == "human", Member.deleted_at.is_(None)).first()
+    if not m or not m.password_hash:
+        verify_dummy(body.password)               # javob vaqti login borligini oshkor qilmasin
     if not m or not verify_password(body.password, m.password_hash):
         throttle.fail(f"u:{name}", f"ip:{ip}")
         raise HTTPException(401, "Login yoki parol noto'g'ri")
     throttle.ok(f"u:{name}")
+    if needs_rehash(m.password_hash):             # eski (240k) hash → joriy iteratsiya bilan
+        m.password_hash = hash_password(body.password)
     token = create_session(db, m, request)
     db.commit()
     from routers.events import member_json

@@ -4,12 +4,12 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { api, type Kind, type Message, type Task, type TaskInput, type TaskPriority, type TaskStatus } from "@/lib/api"
+import { api, type Kind, type Message, type Task, type TaskInput, type TaskPart, type TaskPriority, type TaskStatus } from "@/lib/api"
 import { eventText, STATUS_UZ } from "@/lib/events"
 import { ago, dayLabel, fullDate, hhmm } from "@/lib/format"
 import { useHub } from "@/lib/hub"
 import { cn } from "@/lib/utils"
-import { AlignLeft, CalendarClock, ExternalLink, MessagesSquare, Copy, Flag, FolderKanban, Hash, History, ListTodo, PenLine, Trash2, User, X } from "lucide-react"
+import { AlignLeft, CalendarClock, ClipboardCopy, ExternalLink, MessagesSquare, Copy, Flag, FolderKanban, Hash, History, ListTodo, PenLine, Trash2, User, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import { confirmAction } from "./Confirm"
@@ -17,6 +17,7 @@ import { Markdown } from "./Markdown"
 import { displayName, MemberAvatar, MemberName } from "./member"
 import { MessageBody } from "./MessageBody"
 import { openChannel } from "./Notify"
+import { partsFromTask, SimilarTasks, TaskContent, taskCopyText, type PartsValue } from "./TaskParts"
 
 type Open = { project?: string | null; task?: Task; prefill?: TaskInput }
 
@@ -143,7 +144,7 @@ function Prop({ icon, label, children }: { icon: ReactNode; label: string; child
   )
 }
 
-type Draft = { title: string; body: string; assignee: string; priority: TaskPriority; status: TaskStatus; due: string; chan: string; project: string }
+type Draft = { title: string; body: string; assignee: string; priority: TaskPriority; status: TaskStatus; due: string; chan: string; project: string } & PartsValue
 
 const fromTask = (t: Task): Draft => ({
   title: t.title,
@@ -154,6 +155,7 @@ const fromTask = (t: Task): Draft => ({
   due: t.due ?? "",
   chan: t.chan ?? "",
   project: t.project,
+  ...partsFromTask(t),
 })
 
 export function TaskDialogHost() {
@@ -162,9 +164,8 @@ export function TaskDialogHost() {
   const [task, setTask] = useState<Task | null>(null) // tahrirlash rejimi (bo'lmasa — yangi task)
   const [d, setD] = useState<Draft | null>(null)
   const [editTitle, setEditTitle] = useState(false)
-  const [editBody, setEditBody] = useState(false)
-  const [bodyDraft, setBodyDraft] = useState("")
   const [busy, setBusy] = useState(false)
+  const [showSource, setShowSource] = useState(false)
   const titleRef = useRef<HTMLTextAreaElement>(null)
 
   const projects = useMemo(() => tree.filter((p) => p.slug !== "dm"), [tree])
@@ -176,8 +177,7 @@ export function TaskDialogHost() {
       setOpen(o)
       setTask(o.task ?? null)
       setEditTitle(!o.task)
-      setEditBody(!o.task && !!p.body)
-      setBodyDraft(p.body ?? "")
+      setShowSource(false)
       setD(
         o.task
           ? fromTask(o.task)
@@ -190,6 +190,9 @@ export function TaskDialogHost() {
               due: p.due ?? "",
               chan: p.chan ?? "",
               project: o.project ?? lastProject() ?? "",
+              ...partsFromTask(null),
+              back: p.back ?? "",
+              front: p.front ?? "",
             },
       )
     }
@@ -247,6 +250,11 @@ export function TaskDialogHost() {
     if (patch.status !== undefined) body.status = patch.status
     if (patch.due !== undefined) body.due = patch.due || null
     if (patch.chan !== undefined) body.chan = patch.chan || null
+    for (const part of ["back", "front"] as TaskPart[]) {
+      if (patch[part] !== undefined) body[part] = patch[part]!.trim() || null
+      if (patch[`${part}_to`] !== undefined) body[`${part}_to`] = patch[`${part}_to`] || null
+      if (patch[`${part}_done`] !== undefined) body[`${part}_done`] = patch[`${part}_done`]
+    }
     try {
       setTask(await api.updateTask(task.id, body))
     } catch (e: any) {
@@ -262,10 +270,6 @@ export function TaskDialogHost() {
     if (!v) return setD({ ...d, title: task.title })
     if (v !== task.title) commit({ title: v })
   }
-  const saveBody = () => {
-    setEditBody(false)
-    commit({ body: bodyDraft })
-  }
 
   const create = async () => {
     const title = d.title.replace(/\s+/g, " ").trim()
@@ -274,13 +278,18 @@ export function TaskDialogHost() {
     try {
       const r = await api.createTask(d.project, {
         title,
-        body: (editBody ? bodyDraft : d.body).trim() || null,
+        body: d.body.trim() || null,
         assignee: d.assignee || null,
         priority: d.priority,
         status: d.status,
         due: d.due || null,
         chan: d.chan || null,
         source_msg_id: open.prefill?.source_msg_id ?? null,
+        source_part: open.prefill?.source_part ?? null,
+        back: d.back.trim() || null,
+        front: d.front.trim() || null,
+        back_to: d.back_to || null,
+        front_to: d.front_to || null,
       })
       saveLastProject(d.project)
       toast.success(`task#${r.id} yaratildi` + (r.assignee ? ` — ${r.assignee.name} qiladi` : ""))
@@ -309,7 +318,7 @@ export function TaskDialogHost() {
 
   return (
     <Dialog open onOpenChange={(v) => !v && close()}>
-      <DialogContent className="flex max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl" showCloseButton={false}>
+      <DialogContent className="flex max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl" showCloseButton={false}>
         <div className={cn("h-1.5 w-full shrink-0", PRIORITY_COLOR[d.priority])} />
         {/* sarlavha */}
         <div className="flex items-start gap-3 px-5 pt-4 pb-2">
@@ -353,11 +362,13 @@ export function TaskDialogHost() {
                   <span className="font-mono">task#{task.id}</span>·<span>{project?.name ?? d.project}</span>
                   {d.chan && <span className="text-muted-foreground">› #{d.chan.split("/")[1]}</span>}·
                   <span className={cn("rounded px-1.5 py-0.5 font-medium", STATUS_CLS[d.status])}>{STATUS_UZ[d.status]}</span>
+                  {task.links > 0 && <span>· {task.links} ta xabar</span>}
                 </>
               ) : (
                 "Yangi task — kim yozgani (siz) avtomatik saqlanadi"
               )}
             </DialogDescription>
+            {!task && <SimilarTasks project={d.project} title={d.title} className="mx-2 mt-2" />}
           </div>
           <Button variant="ghost" size="icon-sm" onClick={close} aria-label="Yopish">
             <X />
@@ -389,70 +400,24 @@ export function TaskDialogHost() {
               </div>
             )}
 
-            <section className="grid min-w-0 gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <AlignLeft className="size-4 text-muted-foreground" /> Tavsif
-                {!editBody && d.body && (
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    className="ml-auto"
-                    onClick={() => {
-                      setBodyDraft(d.body)
-                      setEditBody(true)
-                    }}
-                  >
-                    <PenLine /> Tahrirlash
-                  </Button>
-                )}
-              </div>
-              {editBody ? (
-                <div className="grid min-w-0 gap-2">
-                  <Textarea
-                    autoFocus={!!task}
-                    value={bodyDraft}
-                    onChange={(e) => setBodyDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) task ? saveBody() : create()
-                      if (e.key === "Escape" && task) {
-                        e.stopPropagation()
-                        setEditBody(false)
-                      }
-                    }}
-                    className="max-h-80 min-h-32"
-                    placeholder="Talablar, havolalar, qabul qilish shartlari… (markdown)"
-                  />
-                  {task && (
-                    <div className="flex items-center gap-2">
-                      <Button size="sm" onClick={saveBody}>
-                        Saqlash
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setEditBody(false)}>
-                        Bekor qilish
-                      </Button>
-                      <span className="ml-auto text-xs text-muted-foreground">Ctrl+Enter — saqlash</span>
-                    </div>
-                  )}
-                </div>
-              ) : d.body ? (
-                <div className="min-w-0 cursor-text rounded-lg px-1 text-sm hover:bg-muted/40" onClick={() => { setBodyDraft(d.body); setEditBody(true) }}>
-                  <Markdown text={d.body} />
-                </div>
-              ) : (
-                <button
-                  className="rounded-lg bg-muted/60 px-3 py-3 text-left text-sm text-muted-foreground hover:bg-muted"
-                  onClick={() => {
-                    setBodyDraft("")
-                    setEditBody(true)
-                  }}
-                >
-                  Batafsilroq tavsif qo'shing…
-                </button>
-              )}
-            </section>
+            <TaskContent v={d} task={task} isNew={!task} onChange={(patch) => commit(patch)} onGo={close} />
 
-            {(task?.source_msg_id ?? open.prefill?.source_msg_id) && (
-              <SourceChat msgId={(task?.source_msg_id ?? open.prefill?.source_msg_id)!} onGo={close} />
+            {task ? (
+              <>
+                {task.source_msg_id && (
+                  <div className="grid gap-2">
+                    <button
+                      className="flex w-fit items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={() => setShowSource((v) => !v)}
+                    >
+                      <MessagesSquare className="size-3.5" /> {showSource ? "Manba yozishmani yashirish" : "Manba xabar atrofidagi butun yozishma"}
+                    </button>
+                    {showSource && <SourceChat msgId={task.source_msg_id} onGo={close} />}
+                  </div>
+                )}
+              </>
+            ) : (
+              open.prefill?.source_msg_id && <SourceChat msgId={open.prefill.source_msg_id} onGo={close} />
             )}
 
             {task && (
@@ -585,6 +550,17 @@ export function TaskDialogHost() {
                   }
                 >
                   <Copy /> Havolani nusxalash
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="justify-start"
+                  title="Claude sessiyasiga berish uchun: matn task#N bilan — agent xabarlarini shu taskka bog'laydi"
+                  onClick={() =>
+                    navigator.clipboard?.writeText(taskCopyText(task)).then(() => toast.success(`task#${task.id} matni nusxalandi`))
+                  }
+                >
+                  <ClipboardCopy /> Matnni nusxalash (task#{task.id})
                 </Button>
                 <Button size="sm" variant="ghost" className="justify-start text-destructive hover:text-destructive" onClick={remove}>
                   <Trash2 /> O'chirish

@@ -2,6 +2,9 @@
 import asyncio
 import logging
 import os
+import re
+import time
+from datetime import datetime, timedelta
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
@@ -12,8 +15,9 @@ import config
 from auth import member_by_token, note_seen
 from db import SessionLocal, init_schema
 from hub import hub
-from models import Member, Presence
-from routers import activity as activity_routes, alerts as alerts_routes, auth_routes, events, messages, notify_routes, projects, stats, stickers as sticker_routes, tasks
+from models import AgentActivity, AuthSession, Event, Member, Presence
+from routers import activity as activity_routes, alerts as alerts_routes, auth_routes, events, games as game_routes, messages, notify_routes, projects, stats, stickers as sticker_routes, tasks
+import games
 from services import check_conversation_timeouts
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -30,6 +34,7 @@ app.include_router(tasks.router)
 app.include_router(alerts_routes.router)
 app.include_router(activity_routes.router)
 app.include_router(sticker_routes.router)
+app.include_router(game_routes.router)
 
 import mcp_http  # noqa: E402
 app.include_router(mcp_http.router)
@@ -48,7 +53,7 @@ CLIENT_FILES = {   # sir saqlamaydi — token faqat env orqali beriladi
     "agenthub-mcp.mjs": os.path.join("mcp", "agenthub-mcp.mjs"),
     "agenthub-wait.mjs": os.path.join("mcp", "agenthub-wait.mjs"),   # Claude Code hook: mention kelsa uyg'otadi
 }
-PKG_REF = "v0.4.3"   # GitHub tag: npx/uvx shu versiyani oladi (mcp_server.SERVER.version bilan bir xil)
+PKG_REF = "v0.5.0"   # GitHub tag: npx/uvx shu versiyani oladi (mcp_server.SERVER.version bilan bir xil)
 
 
 def _lan_ip() -> str:
@@ -88,6 +93,13 @@ def download(name: str):
 # ------------------------------------------------------------------ WebSocket (web UI)
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket, token: str = ""):
+    # token Sec-WebSocket-Protocol sarlavhasida: "agenthub, <token>" — URL'da emas, shuning uchun server/nginx
+    # loglariga tushmaydi. ?token= — eski (keshlangan) klientlar uchun; loglarda yashiriladi (_RedactTokens).
+    protos = [p.strip() for p in ws.headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
+    sub = "agenthub" if "agenthub" in protos else None
+    if sub:
+        token = next((p for p in protos if p != "agenthub"), "")
+
     def _auth():
         db = SessionLocal()
         try:
@@ -100,7 +112,7 @@ async def ws_endpoint(ws: WebSocket, token: str = ""):
         await ws.close(code=4401)
         return
     await run_in_threadpool(note_seen, me, ws.client.host if ws.client else None, ws.headers.get("host"), "web")
-    await hub.connect(ws, me.id)
+    await hub.connect(ws, me.id, sub)
     try:
         while True:
             msg = await ws.receive_text()     # klient faqat "ping" yuboradi
@@ -119,6 +131,7 @@ def _sweep():
     db = SessionLocal()
     try:
         check_conversation_timeouts(db)
+        games.sweep_timeouts(db)
         hub.sweep_presence({})
     except Exception:
         log.exception("sweep xatosi")
@@ -127,14 +140,53 @@ def _sweep():
         db.close()
 
 
+def _cleanup():
+    """Soatiga bir marta: muddati o'tgan sessiyalar; sozlansa — eski faollik jurnali va hodisalar."""
+    db = SessionLocal()
+    try:
+        now = datetime.utcnow()
+        db.query(AuthSession).filter(AuthSession.expires_at < now).delete(synchronize_session=False)
+        if config.ACTIVITY_DAYS > 0:
+            db.query(AgentActivity).filter(AgentActivity.ts < now - timedelta(days=config.ACTIVITY_DAYS)) \
+                .delete(synchronize_session=False)
+        if config.EVENTS_DAYS > 0:
+            db.query(Event).filter(Event.created_at < now - timedelta(days=config.EVENTS_DAYS)) \
+                .delete(synchronize_session=False)
+        db.commit()
+    except Exception:
+        log.exception("tozalash xatosi")
+        db.rollback()
+    finally:
+        db.close()
+
+
 async def _sweeper():
+    last_cleanup = 0.0
     while True:
         await asyncio.sleep(30)
+        if time.monotonic() - last_cleanup > 3600:
+            last_cleanup = time.monotonic()
+            await run_in_threadpool(_cleanup)
         await run_in_threadpool(_sweep)
+
+
+class _RedactTokens(logging.Filter):
+    """Loglarda token qiymatini yashiradi (masalan uvicorn: "WebSocket /ws?token=ses_..." qatori)."""
+    RX = re.compile(r"((?:token|access_token)=)[^&\s\"']+")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = self.RX.sub(r"\1***", record.msg)
+        if record.args:
+            record.args = tuple(self.RX.sub(r"\1***", a) if isinstance(a, str) else a for a in record.args) \
+                if isinstance(record.args, tuple) else record.args
+        return True
 
 
 @app.on_event("startup")
 async def startup():
+    for name in ("uvicorn.error", "uvicorn.access", "uvicorn"):
+        logging.getLogger(name).addFilter(_RedactTokens())
     hub.attach(asyncio.get_running_loop())
     added = init_schema()
     if added:
@@ -142,6 +194,10 @@ async def startup():
     db = SessionLocal()
     try:   # server qayta ishga tushganda hamma agentlar offline'dan boshlaydi
         db.query(Presence).update({"state": "offline"})
+        from services import dm_backfill
+        n = dm_backfill(db)          # eski DM kanallariga odamlar juftligi (begona ko'rmasin)
+        if n:
+            log.info("DM juftligi yozildi: %d ta kanal", n)
         db.commit()
     finally:
         db.close()
@@ -155,8 +211,17 @@ async def startup():
 
 
 # ------------------------------------------------------------------ web UI (frontend/dist)
+class _ImmutableStatic(StaticFiles):
+    """assets/* nomida hash bor — fayl o'zgarmaydi, brauzer bir yil qayta so'ramasin."""
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        if r.status_code == 200:
+            r.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return r
+
+
 if os.path.isdir(config.FRONTEND_DIST):
-    app.mount("/assets", StaticFiles(directory=os.path.join(config.FRONTEND_DIST, "assets")), name="assets")
+    app.mount("/assets", _ImmutableStatic(directory=os.path.join(config.FRONTEND_DIST, "assets")), name="assets")
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):
@@ -172,4 +237,6 @@ if os.path.isdir(config.FRONTEND_DIST):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host=config.HOST, port=config.PORT, workers=1, proxy_headers=False)
+    # workers=1 — WS, long-poll, presence va limitlar xotirada. Proxy ortida (AGENTHUB_PROXY=1) haqiqiy IP olinadi.
+    uvicorn.run(app, host=config.HOST, port=config.PORT, workers=1, proxy_headers=config.PROXY,
+                forwarded_allow_ips=config.FORWARDED_IPS if config.PROXY else None)

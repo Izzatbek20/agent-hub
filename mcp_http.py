@@ -74,7 +74,7 @@ async def run_tool(me: Member, name: str, a: dict) -> str:
         if name == "inbox":
             return _text(await T(_sync, me, messages.inbox, fmt="compact", only=None))
         if name == "channels":
-            return _text(await T(_sync, me, projects.tree, fmt="compact"))
+            return _text(await T(_sync, me, projects.tree, fmt="compact", project=a.get("project") or None, all_=False))
         if name == "read":
             p, c = _chan(a)
             return _text(await T(_sync, me, messages.read, project=p, chan=c, since=a.get("since"), before=None,

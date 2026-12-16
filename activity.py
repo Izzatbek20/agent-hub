@@ -4,7 +4,9 @@ Manbalar (hech biri modelga token sarflatmaydi):
 - HTTP MCP: mcp_http.run_tool atrofida hub o'zi o'lchaydi → record_tool(transport="http").
 - stdio MCP (Python/Node): klient tool tugagach fonda POST /api/activity/tool yuboradi.
 - Hook (agenthub-wait.mjs): Stop'da transkriptdagi usage'ni yig'ib POST /api/activity/hook (turn), uyg'otganda (wake),
-  SessionStart/End (session). Faqat AgentHub bilan bog'liq turn'lar yuboriladi.
+  SessionStart/End (session). Odatda faqat AgentHub bilan bog'liq turn'lar; agent egasi o'z kompyuterida
+  --track yoqsa — hammasi (scope="other"), har model alohida (data.models). Matn hech qachon kelmaydi —
+  kelgan qiymatlar baribir tekshiriladi (model/tool nomi naqshi, raqam chegarasi, papka faqat nomi).
 """
 import logging
 import re
@@ -128,11 +130,58 @@ def safe_record_tool(me: Member, **kw):
         db.close()
 
 
+MAX_TOK = 2_000_000_000          # bitta turn uchun aqlga sig'adigan chegara (buzuq/yolg'on qiymatlarga qarshi)
+_MODEL_RX = re.compile(r"^[\w.:@\[\]-]{1,64}$")
+_TOOL_RX = re.compile(r"^[\w.:-]{1,64}$")
+SCOPES = ("turn", "agenthub", "other")
+
+
 def _int(v) -> int:
     try:
-        return max(0, int(v or 0))
-    except (TypeError, ValueError):
+        return min(MAX_TOK, max(0, int(v or 0)))
+    except (TypeError, ValueError, OverflowError):
         return 0
+
+
+def _model(v) -> Optional[str]:
+    v = str(v or "")
+    return v if _MODEL_RX.match(v) else None
+
+
+def _folder(v) -> Optional[str]:
+    """Papka yo'lidan faqat oxirgi nomi (to'liq yo'l — foydalanuvchi nomi va h.k. saqlanmaydi)."""
+    name = str(v or "").replace("\\", "/").rstrip("/").split("/")[-1]
+    return name[:80] or None
+
+
+_hook_hits: dict = {}            # member_id → [daqiqa, soni] — hook so'rovlari chegarasi
+HOOK_PER_MIN = 120
+
+
+def hook_allowed(member_id: int) -> bool:
+    import time
+    now = int(time.time() // 60)
+    w = _hook_hits.get(member_id)
+    if not w or w[0] != now:
+        _hook_hits[member_id] = [now, 1]
+        return True
+    w[1] += 1
+    return w[1] <= HOOK_PER_MIN
+
+
+def _models(body: dict) -> list:
+    """Hook'dan kelgan model bo'yicha bo'linma: tekshiriladi, narx har model uchun alohida."""
+    out = []
+    raw = body.get("models")
+    for m in (raw if isinstance(raw, list) else [])[:10]:
+        if not isinstance(m, dict):
+            continue
+        name = _model(m.get("model")) or "?"
+        v = {k: _int(m.get(k)) for k in ("requests", "input", "output", "cache_read", "cache_write_5m", "cache_write_1h",
+                                         "thinking")}
+        v["cost_usd"] = cost_of(name, v["input"], v["output"], v["cache_write_5m"], v["cache_write_1h"], v["cache_read"])
+        out.append({"model": name, **v})
+    return out
 
 
 def record_hook(db: Session, me: Member, body: dict, client: Optional[str] = None) -> dict:
@@ -143,7 +192,11 @@ def record_hook(db: Session, me: Member, body: dict, client: Optional[str] = Non
     now = datetime.utcnow()
 
     if ev in ("session_start", "session_end"):
-        data = {k: str(body[k])[:120] for k in ("source", "reason", "cwd") if body.get(k)}
+        data = {k: str(body[k])[:40] for k in ("source", "reason") if body.get(k)}
+        if body.get("cwd"):
+            data["cwd"] = _folder(body["cwd"])
+        if body.get("track") is True:
+            data["track"] = True
         db.add(AgentActivity(member_id=me.id, kind="session", tool="start" if ev == "session_start" else "end",
                              session_id=sid, transport="hook", client=client, data=data or None))
         db.commit()
@@ -178,21 +231,35 @@ def record_hook(db: Session, me: Member, body: dict, client: Optional[str] = Non
 
     inp, out = _int(body.get("input")), _int(body.get("output"))
     cw5, cw1h, cr = _int(body.get("cache_write_5m")), _int(body.get("cache_write_1h")), _int(body.get("cache_read"))
-    model = str(body.get("model") or "")[:64] or None
-    dur = _int(body.get("duration_ms"))
+    model = _model(body.get("model"))
+    dur = min(_int(body.get("duration_ms")), 7 * 86400_000)
     trigger = body.get("trigger") if body.get("trigger") in ("wake", "user") else "user"
     tools = body.get("tools") if isinstance(body.get("tools"), dict) else {}
-    tools = {str(k)[:60]: _int(v) for k, v in list(tools.items())[:60]}
+    tools = {str(k): _int(v) for k, v in list(tools.items())[:40] if _TOOL_RX.match(str(k))}
+    scope = body.get("scope") if body.get("scope") in SCOPES else ("turn" if trigger == "wake" else "agenthub")
+    models = _models(body)
+    if models:      # har model o'z narxi bilan (Opus + Haiku aralash turn)
+        costs = [m["cost_usd"] for m in models if m["cost_usd"] is not None]
+        cost = round(sum(costs), 6) if costs else None
+    else:
+        cost = cost_of(model, inp, out, cw5, cw1h, cr)
+    data = {"key": key or None, "tools": tools, "cw1h": cw1h, "cwd": _folder(body.get("cwd")), "scope": scope}
+    if models:
+        data["models"] = models
+    if body.get("track") is True:
+        data["track"] = True
+    if _int(body.get("sub_requests")):
+        data["sub_requests"] = _int(body.get("sub_requests"))
 
     row = AgentActivity(member_id=me.id, kind="turn", tool=trigger, session_id=sid, transport="hook", client=client,
                         model=model, requests=_int(body.get("requests")), ms=dur, input_tokens=inp,
                         cache_write=cw5 + cw1h, cache_read=cr, output_tokens=out,
-                        thinking_tokens=_int(body.get("thinking")), cost_usd=cost_of(model, inp, out, cw5, cw1h, cr),
-                        data={"key": key or None, "tools": tools, "cw1h": cw1h,
-                              "cwd": str(body.get("cwd") or "")[:120] or None,
-                              "scope": "turn" if trigger == "wake" else "agenthub"})
+                        thinking_tokens=_int(body.get("thinking")), cost_usd=cost, data=data)
     db.add(row)
     db.flush()
+    if scope == "other":      # AgentHub'ga aloqasi yo'q ish — tool/uyg'onishlar bog'lanmaydi
+        db.commit()
+        return {"ok": True, "id": row.id, "replies": [], "cost_usd": row.cost_usd}
 
     # shu turn vaqtidagi tool chaqiruvlari va uyg'onishni bog'laymiz (server vaqti: soatlar farqi muammo emas)
     start = now - timedelta(milliseconds=dur) - timedelta(seconds=30)

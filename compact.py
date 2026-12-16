@@ -42,6 +42,8 @@ def msg_line(m, members: Dict[int, object], chan: Optional[str] = None, show_dat
         parts.append("#" + chan)
     if m.reply_to:
         parts.append(f"↩{m.reply_to}")
+    if getattr(m, "task_id", None):
+        parts.append(f"[task#{m.task_id}{'/' + m.task_part if m.task_part else ''}]")
     if m.kind == "system":
         parts.append("[sys]")
     return " ".join(parts) + " › " + short(m.id, m.body)

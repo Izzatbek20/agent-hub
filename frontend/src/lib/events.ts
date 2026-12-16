@@ -82,7 +82,11 @@ export function eventText(e: HubEvent): { Icon: LucideIcon; text: string; tone: 
         ? `holatini o'zgartirdi: ${STATUS_UZ[d.old_status] ?? d.old_status} → ${STATUS_UZ[d.status] ?? d.status}`
         : f.includes("assignee")
           ? d.to ? `${d.to} ga biriktirdi` : "bajaruvchisini olib tashladi"
-          : "tahrirladi"
+          : f.includes("back_done") || f.includes("front_done")
+            ? `${f.includes("back_done") ? "backend" : "frontend"} qismini belgiladi`
+            : f.some((x) => x === "back" || x === "front" || x.endsWith("_to"))
+              ? "backend/frontend qismlarini tahrirladi"
+              : "tahrirladi"
       return { Icon: d.status === "done" ? CircleCheck : ListChecks, tone: d.status === "done" ? "green" : "gray", text: `${who(e)} task#${d.task} "${d.title}" ${what}` }
     }
     case "task.deleted":

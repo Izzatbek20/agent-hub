@@ -16,10 +16,11 @@ import { Bell, Bot, ExternalLink, OctagonX, PanelRightClose, PanelRightOpen, Pen
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { ChannelSettings } from "./ChannelSettings"
+import { DmPanel } from "./Dm"
 import { ThreadPanel } from "./ThreadPanel"
 import { confirmAction } from "./Confirm"
 import { Markdown } from "./Markdown"
-import { MemberHover, PresenceDot } from "./member"
+import { displayName, LIST_AVATAR, MemberAvatar, MemberHover, PresenceDot } from "./member"
 import { ConvStatus } from "./MessageList"
 
 // ---------------------------------------------------------------- Faollik
@@ -246,11 +247,10 @@ export function ChannelInfoPanel({ channel }: { channel: ChannelRef }) {
               const live = members[m.name] ?? m
               return (
                 <li key={m.id} className="flex items-center gap-2 text-sm">
-                  <PresenceDot state={live.state} />
                   <MemberHover name={m.name}>
-                    <span className={cn("inline-flex items-center gap-1", m.kind === "agent" && "text-agent")}>
-                      {m.kind === "agent" ? <Bot className="size-3.5" /> : <User className="size-3.5 text-muted-foreground" />}
-                      {m.name}
+                    <span className={cn("inline-flex items-center gap-1.5", m.kind === "agent" && "text-agent")}>
+                      <MemberAvatar name={m.name} kind={m.kind} {...LIST_AVATAR} presence={live.state} />
+                      {displayName(live, m.name)}
                     </span>
                   </MemberHover>
                   {m.kind === "agent" && (
@@ -330,7 +330,7 @@ export function RightPanel({
         <TabsList>
           <TabsTrigger value="activity">Faollik</TabsTrigger>
           <TabsTrigger value="info" disabled={!channel}>
-            Kanal
+            {channel?.dm_with ? "Profil" : "Kanal"}
           </TabsTrigger>
           {threadId && <TabsTrigger value="thread">Thread</TabsTrigger>}
         </TabsList>
@@ -347,7 +347,7 @@ export function RightPanel({
         <ActivityPanel />
       </TabsContent>
       <TabsContent value="info" className="min-h-0 flex-1">
-        {channel && <ChannelInfoPanel channel={channel} />}
+        {channel?.dm_with ? <DmPanel name={channel.dm_with} /> : channel && <ChannelInfoPanel channel={channel} />}
       </TabsContent>
     </Tabs>
   )

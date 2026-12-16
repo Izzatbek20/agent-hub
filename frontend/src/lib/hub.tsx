@@ -15,6 +15,7 @@ import {
 } from "./api"
 import { alertsOnWs, loadAlerts } from "./alerts"
 import { stickersOnWs } from "./stickers"
+import { gamesOnWs } from "./games"
 import { readsOnWs } from "./reads"
 import { eventText } from "./events"
 import { eventWanted, messageReason, PHRASE, setRules } from "./notify"
@@ -40,8 +41,17 @@ interface HubState {
 }
 
 const Ctx = createContext<HubState | null>(null)
+
+const KEEP_MESSAGES = 200   // kanalda xotirada qoladigan xabarlar (ochiq kanaldan tashqari)
+const SINCE_LIMIT = 200     // api.since limiti: shuncha kelsa — oradagi xabarlar ko'proq, kanal qayta yuklanadi
+const MAX_EVENTS = 3000
 /** A'zo nomlari (bo'shliq bilan) — faqat nomlar o'zgarganda yangilanadi, Markdown mention'larni shu bilan tekshiradi. */
 export const NamesCtx = createContext<string>("")
+
+/** Provider'siz joylarda (login sahifasi) ham ishlaydi — null qaytaradi. */
+export function useHubMaybe() {
+  return useContext(Ctx)
+}
 
 export function useHub() {
   const c = useContext(Ctx)
@@ -65,8 +75,10 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
   const [openTasks, setOpenTasks] = useState<Task[]>([])
   const [current, setCurrentState] = useState<string | null>(readHash())
 
-  const state = useRef({ messages, tree, current, members })
-  state.current = { messages, tree, current, members }
+  const state = useRef({ messages, events, tree, current, members })
+  state.current = { messages, events, tree, current, members }
+  // ochiq kanal: faqat undagi xabarlar xotirada cheklanmaydi (foydalanuvchi "Oldingi xabarlar"ni bosgan bo'lishi mumkin)
+  const activeChannel = useRef<number | null>(null)
 
   const setCurrent = useCallback((addr: string | null) => {
     setCurrentState(addr)
@@ -88,7 +100,15 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
   const addEvents = useCallback((evs: HubEvent[]) => {
     setEvents((prev) => {
       const ids = new Set(prev.map((e) => e.id))
-      return [...prev, ...evs.filter((e) => !ids.has(e.id))].sort((a, b) => a.id - b.id).slice(-1000)
+      return [...prev, ...evs.filter((e) => !ids.has(e.id))].sort((a, b) => a.id - b.id).slice(-MAX_EVENTS)
+    })
+  }, [])
+
+  // kanal xotirasini oxirgi KEEP_MESSAGES taga qisqartirish (eski hodisalar MessageList'da baribir ko'rinmaydi)
+  const trimChannel = useCallback((channelId: number) => {
+    setMessages((prev) => {
+      const cur = prev[channelId]
+      return cur && cur.length > KEEP_MESSAGES ? { ...prev, [channelId]: cur.slice(-KEEP_MESSAGES) } : prev
     })
   }, [])
 
@@ -97,21 +117,32 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
       const cur = prev[channelId] ?? []
       const byId = new Map(cur.map((m) => [m.id, m]))
       list.forEach((m) => byId.set(m.id, m))
-      return { ...prev, [channelId]: [...byId.values()].sort((a, b) => a.id - b.id) }
+      let next = [...byId.values()].sort((a, b) => a.id - b.id)
+      // fondagi kanallar (WS orqali xabar kelib turadi) cheksiz o'smasin
+      if (channelId !== activeChannel.current && next.length > KEEP_MESSAGES) next = next.slice(-KEEP_MESSAGES)
+      return { ...prev, [channelId]: next }
     })
   }, [])
 
   const loadChannel = useCallback(
     async (addr: string, channelId: number) => {
+      activeChannel.current = channelId
       const have = state.current.messages[channelId]
       if (have?.length) {
-        mergeMessages(channelId, await api.since(addr, have[have.length - 1].id))
-      } else {
-        mergeMessages(channelId, await api.messages(addr))
-        addEvents(await api.events({ channel_id: channelId, limit: 200 }))
+        const fresh = await api.since(addr, have[have.length - 1].id)
+        if (fresh.length < SINCE_LIMIT) {
+          mergeMessages(channelId, fresh)
+          trimChannel(channelId)                 // qayta kirilganda avval yuklangan eski xabarlar tashlanadi
+          return
+        }
+        // uzoq yo'q bo'lgan: oradagi yangi xabarlar ko'p — teshik qolmasin, kanalni boshidan yuklaymiz
+        setMessages((prev) => ({ ...prev, [channelId]: [] }))
+        setEvents((prev) => prev.filter((e) => e.channel_id !== channelId))
       }
+      mergeMessages(channelId, await api.messages(addr))
+      addEvents(await api.events({ channel_id: channelId, limit: 200 }))
     },
-    [mergeMessages, addEvents],
+    [mergeMessages, addEvents, trimChannel],
   )
 
   const loadOlder = useCallback(
@@ -120,8 +151,12 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
       if (!have.length) return false
       const older = await api.messages(addr, have[0].id)
       mergeMessages(channelId, older)
-      if (older.length)
-        addEvents(await api.events({ channel_id: channelId, limit: 200, before: undefined }))
+      if (older.length) {
+        // shu eski xabarlar oralig'idagi hodisalar: hozir bor eng eski hodisadan oldingilari
+        let before: number | undefined
+        for (const e of state.current.events) if (e.channel_id === channelId && (before === undefined || e.id < before)) before = e.id
+        addEvents(await api.events({ channel_id: channelId, limit: 500, before, from_ts: older[0].created_at }))
+      }
       return older.length > 0
     },
     [mergeMessages, addEvents],
@@ -141,12 +176,16 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
   const onWs = useCallback(
     (p: WsPayload) => {
       stickersOnWs(p)
+      gamesOnWs(p)
       readsOnWs(p)
       alertsOnWs(p, (cid) => {
         if (cid == null || document.hidden) return false
         const cur = state.current.tree.flatMap((pr) => pr.channels).find((c) => c.addr === state.current.current)
         return cur?.id === cid
       })
+      // taskga bog'langan xabar keldi / bog'i o'zgardi — ochiq task oynasi yangilanadi
+      if ((p.t === "message" || p.t === "message_edit") && (p.message.task_id || p.t === "message_edit"))
+        window.dispatchEvent(new CustomEvent("ah:task-msg", { detail: p.message }))
       if (p.t === "message") {
         const m = p.message
         mergeMessages(m.channel_id, [m])
@@ -218,6 +257,15 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
           const rest = list.filter((x) => x.id !== t.id)
           return !p.deleted && ["todo", "doing", "review"].includes(t.status) ? [...rest, t] : rest
         })
+        if (p.deleted)            // o'chgan taskning belgilari xabarlardan olib tashlanadi
+          setMessages((prev) => {
+            const out: typeof prev = {}
+            for (const [k, list] of Object.entries(prev))
+              out[k as unknown as number] = list.some((m) => m.task_id === t.id)
+                ? list.map((m) => (m.task_id === t.id ? { ...m, task_id: null, task_part: null } : m))
+                : list
+            return out
+          })
         window.dispatchEvent(new CustomEvent("ah:task", { detail: p }))
       } else if (p.t === "activity") {
         window.dispatchEvent(new CustomEvent("ah:activity", { detail: p }))
@@ -243,9 +291,22 @@ export function HubProvider({ me, children }: { me: Member; children: ReactNode 
     const t = state.current.tree
     for (const [cid, list] of Object.entries(state.current.messages)) {
       const c = t.flatMap((p) => p.channels).find((x) => x.id === Number(cid))
-      if (c && list.length) mergeMessages(c.id, await api.since(c.addr, list[list.length - 1].id))
+      if (!c || !list.length) continue
+      const fresh = await api.since(c.addr, list[list.length - 1].id, SINCE_LIMIT)
+      if (fresh.length < SINCE_LIMIT) mergeMessages(c.id, fresh)
+      else if (c.id === activeChannel.current) {
+        state.current.messages = { ...state.current.messages, [c.id]: [] }   // loadChannel boshidan yuklasin
+        setMessages((prev) => ({ ...prev, [c.id]: [] }))
+        setEvents((prev) => prev.filter((e) => e.channel_id !== c.id))
+        await loadChannel(c.addr, c.id)
+      } else
+        // uzoq uzilish: teshik qolmasin — kanal ochilganda qaytadan yuklanadi
+        setMessages((prev) => {
+          const { [c.id]: _gone, ...rest } = prev
+          return rest
+        })
     }
-  }, [refreshTree, refreshMembers, addEvents, mergeMessages])
+  }, [refreshTree, refreshMembers, addEvents, mergeMessages, loadChannel])
 
   useEffect(() => {
     let first = true

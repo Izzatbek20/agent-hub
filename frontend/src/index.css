@@ -243,3 +243,23 @@ input[type="checkbox"]:checked::after {
 input[type="radio"]:checked::after { content: ""; width: 0.4rem; height: 0.4rem; border-radius: 9999px; background: var(--primary-foreground); }
 input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allowed; opacity: 0.45; }
 .md li.task-list-item > input[type="checkbox"] { --check: var(--agent); margin-right: 0.4em; }
+
+/* profil rangi bilan ism (lib/colors.ts nameStyle) */
+.member-color { color: var(--mc-l); }
+.dark .member-color { color: var(--mc-d); }
+
+/* Task kartasi pastki qatori: ijrochilar ranglari. --tint-from — rang qayerdan boshlanadi; hover'da chapga silliq cho'ziladi
+   (@property — gradient to'xtash nuqtasi animatsiya bo'lishi uchun). */
+@property --tint-from {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 40%;
+}
+.task-tint {
+  --tint-from: 40%;
+  transition: --tint-from 0.4s ease;
+}
+.group:hover .task-tint,
+.group:focus-visible .task-tint {
+  --tint-from: 5%;
+}

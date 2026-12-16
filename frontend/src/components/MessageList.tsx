@@ -24,6 +24,7 @@ import { MessageBody, openMessage, openThread } from "./MessageBody"
 import { Textarea } from "@/components/ui/textarea"
 import { MemberAvatar, MemberHover, MemberName } from "./member"
 import { openTaskDialog } from "./TaskDialog"
+import { MessageTaskChip, openLinkTask } from "./TaskParts"
 import { plain } from "./Notify"
 import { UsageBadge } from "./AgentActivity"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -190,6 +191,11 @@ const MessageRow = memo(function MessageRow({
             source_msg_id: m.id,
           },
         }),
+    }, {
+      key: "task-link",
+      label: m.task_id ? `task#${m.task_id} bog'ini o'zgartirish` : "Taskga bog'lash",
+      icon: <Link2 />,
+      run: () => openLinkTask(m),
     }]),
     { key: "copy", label: "Matnni nusxalash", icon: <Copy />, run: () => copy(m.body, "Markdown nusxalandi"), sep: true },
     {
@@ -247,7 +253,7 @@ const MessageRow = memo(function MessageRow({
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <MemberHover name={m.author.name}>
               <span className={cn("text-sm font-semibold", agent && "text-agent", mine && "text-own")}>
-                <MemberName name={m.author.name} />
+                <MemberName name={m.author.name} colored />
               </span>
             </MemberHover>
             {agent && (
@@ -296,6 +302,7 @@ const MessageRow = memo(function MessageRow({
         ) : (
           <>
             <MessageBody m={m} />
+            <MessageTaskChip m={m} />
             {compact && m.edited_at && <span className="text-[10px] text-muted-foreground">(tahrirlangan)</span>}
             {compact && agent && <UsageBadge id={m.id} />}
             {replies > 0 && !selecting && (

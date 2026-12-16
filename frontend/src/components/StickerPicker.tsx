@@ -77,7 +77,7 @@ export function StickerPicker({ onEmoji, onSticker }: { onEmoji: (e: string) => 
   )
 }
 
-function EmojiPane({ onPick }: { onPick: (e: string) => void }) {
+export function EmojiPane({ onPick }: { onPick: (e: string) => void }) {
   return (
     <EmojiPicker.Root
       className="isolate flex h-80 w-full flex-col"

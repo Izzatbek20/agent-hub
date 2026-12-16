@@ -12,14 +12,14 @@ from datetime import datetime, timedelta
 from time import time
 from typing import Optional
 
-from fastapi import Depends, Header, HTTPException, Query, Request
+from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from db import get_db
 from models import AuthSession, Member
 
 SESSION_DAYS = 30
-PBKDF2_ITER = 240_000
+PBKDF2_ITER = 600_000          # OWASP (PBKDF2-HMAC-SHA256); eski (kamroq) hash'lar login'da yangilanadi
 MIN_PASSWORD = 4
 
 
@@ -95,6 +95,25 @@ def verify_password(password: str, stored: Optional[str]) -> bool:
         return hmac.compare_digest(test.hex(), dk)
     except ValueError:
         return False
+
+
+def needs_rehash(stored: Optional[str]) -> bool:
+    """Hash eski (kamroq iteratsiya) bo'lsa — to'g'ri paroldan keyin qayta hash qilinadi."""
+    try:
+        return int((stored or "").split("$")[1]) < PBKDF2_ITER
+    except (IndexError, ValueError):
+        return False
+
+
+_dummy_hash: Optional[str] = None
+
+
+def verify_dummy(password: str) -> None:
+    """Login yo'q bo'lganda ham parol tekshirilgandek vaqt sarflanadi (javob vaqtidan login borligini bilib bo'lmasin)."""
+    global _dummy_hash
+    if _dummy_hash is None:
+        _dummy_hash = hash_password(secrets.token_hex(8))
+    verify_password(password, _dummy_hash)
 
 
 def check_password_strength(pw: str):
@@ -192,10 +211,10 @@ def raw_token(authorization: Optional[str], token: Optional[str]) -> Optional[st
 def current_member(
     request: Request,
     authorization: Optional[str] = Header(None),
-    token: Optional[str] = Query(None, include_in_schema=False),
     db: Session = Depends(get_db),
 ) -> Member:
-    m = member_by_token(db, raw_token(authorization, token))
+    # token faqat header'da: URL'dagi ?token= server/proxy loglariga va brauzer tarixiga tushardi (WS — o'z tekshiruvi)
+    m = member_by_token(db, raw_token(authorization, None))
     if not m:
         raise HTTPException(401, "kirish talab qilinadi (token yoki sessiya noto'g'ri)")
     path = request.url.path

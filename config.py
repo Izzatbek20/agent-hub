@@ -29,6 +29,15 @@ def _int(name: str, default: int) -> int:
 DATABASE_URL = os.getenv("AGENTHUB_DB", "sqlite:///./agenthub.db")
 HOST = os.getenv("AGENTHUB_HOST", "0.0.0.0")
 PORT = _int("AGENTHUB_PORT", 8090)
+# production: nginx (yoki boshqa proxy) ortida — haqiqiy mijoz IP'si X-Forwarded-For'dan olinadi
+# (login bloklash va "kim qayerdan" shunga tayanadi). FORWARDED_IPS — proxy manzili.
+PROXY = os.getenv("AGENTHUB_PROXY", "").lower() in ("1", "true", "yes")
+FORWARDED_IPS = os.getenv("AGENTHUB_FORWARDED_IPS", "127.0.0.1")
+# eski ma'lumotni avtomatik tozalash (kun; 0 — o'chirilmaydi). Muddati o'tgan sessiyalar har doim tozalanadi.
+ACTIVITY_DAYS = _int("AGENTHUB_ACTIVITY_DAYS", 0)
+EVENTS_DAYS = _int("AGENTHUB_EVENTS_DAYS", 0)
+# ask() kanal berilmasa shu yerga yozadi (mavzuga mos kanal yo'q bo'lsa — umumiy). MCP tavsiflarida ham shu manzil.
+DEFAULT_CHAN = os.getenv("AGENTHUB_DEFAULT_CHAN", "general/general")
 
 MSG_MAX_BYTES = 64 * 1024          # bitta xabar
 PIN_MAX_BYTES = 16 * 1024          # kanal xulosasi

@@ -29,6 +29,7 @@ import { StatsDialog } from "./components/StatsDialog"
 import { Sidebar } from "./components/Sidebar"
 import { TasksView } from "./components/TasksView"
 import { TaskDialogHost } from "./components/TaskDialog"
+import { LinkTaskHost } from "./components/TaskParts"
 import { ActivityView } from "./components/AgentActivity"
 
 function useMedia(q: string) {
@@ -225,6 +226,7 @@ function Shell({ dark, toggleTheme }: { dark: boolean; toggleTheme: () => void }
       <StatsDialog open={dlg === "stats"} onOpenChange={(o) => setDlg(o ? "stats" : null)} />
       <MemberProfileDialog />
       <TaskDialogHost />
+      <LinkTaskHost />
       <MessageViewer />
       <ConfirmHost />
       <EditHost />

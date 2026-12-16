@@ -15,12 +15,14 @@ import { api, auth, type ChannelRef, type Member, type SidebarPrefs } from "@/li
 import { useHub } from "@/lib/hub"
 import { prefs } from "@/lib/prefs"
 import { cn } from "@/lib/utils"
-import { Archive, ArchiveRestore, AtSign, CheckCheck, Copy, Eraser, FolderPen, Pencil, Trash2, Bell, ChartColumn, ChevronRight, IdCard, KeyRound, ShieldCheck, User, Hash, LayoutList, ListTodo, Zap, LogOut, Pin, PinOff, Moon, Plus, Search, Sun, UserPlus, Wifi, WifiOff } from "lucide-react"
+import { Archive, ArchiveRestore, AtSign, CheckCheck, Copy, Eraser, FolderPen, Pencil, Trash2, Bell, ChartColumn, ChevronRight, IdCard, KeyRound, ShieldCheck, User, Hash, LayoutList, ListTodo, Zap, LogOut, Pin, PinOff, Moon, Plus, Search, Sun, UserPlus, Wifi, WifiOff, MessageCircle } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
-import { displayName, MemberHover, PresenceDot, openProfile } from "./member"
+import { displayName, LIST_AVATAR, MemberAvatar, MemberHover, PresenceDot, openProfile } from "./member"
 import { clearChannel, deleteChannel, deleteProject, editChannel, editProject, toggleArchive } from "./ChannelSettings"
 import { insertToComposer, RightMenu, type MenuAct } from "./RightMenu"
 import { toast } from "sonner"
+import { doersOf } from "./TaskParts"
+import { dmLabel, dmTarget, DmNewButton, useOpenDm } from "./Dm"
 
 const copyText = (t: string) => navigator.clipboard?.writeText(t).then(() => toast.success("Nusxalandi")).catch(() => toast.error("Nusxa olinmadi"))
 
@@ -50,6 +52,7 @@ export function Sidebar({
   toggleTheme: () => void
 }) {
   const { tree, current, setCurrent, members, me, connected, markRead, openTasks } = useHub()
+  const openDm = useOpenDm()
   const open = (addr: string) => {
     setCurrent(addr)
     onNavigate()
@@ -65,6 +68,12 @@ export function Sidebar({
   ]
   const memberActs = (m: Member): MenuAct[] => [
     { label: "Profil", icon: <IdCard />, run: () => openProfile(m.name) },
+    {
+      label: dmLabel(m, me),
+      icon: <MessageCircle />,
+      run: () => void openDm(dmTarget(m, me) ?? ""),
+      hidden: !dmTarget(m, me),
+    },
     { label: `@${m.name} deb yozish`, icon: <AtSign />, run: () => insertToComposer(`@${m.name} `), hidden: m.name === me.name || !current },
     { label: "Nomni nusxalash", icon: <Copy />, run: () => copyText(m.name) },
   ]
@@ -124,9 +133,12 @@ export function Sidebar({
     const order = { working: 0, idle: 1, offline: 2 }
     return {
       agents: list.filter((m) => m.kind === "agent").sort((a, b) => order[a.state] - order[b.state] || a.name.localeCompare(b.name)),
-      humans: list.filter((m) => m.kind === "human").sort((a, b) => a.name.localeCompare(b.name)),
+      // "admin" — tizim hisobi, odamlar ro'yxatida ko'rinmaydi (foydalanuvchi talabi); o'zi kirgan bo'lsa ko'radi
+      humans: list
+        .filter((m) => m.kind === "human" && (m.name !== "admin" || m.name === me.name))
+        .sort((a, b) => a.name.localeCompare(b.name)),
     }
-  }, [members])
+  }, [members, me.name])
 
   return (
     <div className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
@@ -150,7 +162,7 @@ export function Sidebar({
       <ScrollArea className="min-h-0 flex-1">
         <div className="px-2 pb-3">
           {(() => {
-            const mine = openTasks.filter((t) => t.assignee?.name === me.name).length
+            const mine = openTasks.filter((t) => doersOf(t).some((x) => x.m.name === me.name)).length
             return (
               <button
                 onClick={() => open("~tasks")}
@@ -188,7 +200,7 @@ export function Sidebar({
             </Button>
           </div>
           {tree.length === 0 && <p className="px-2 py-1 text-sm text-muted-foreground">Hali project yo'q</p>}
-          {projects.map((p) => {
+          {projects.filter((p) => p.slug !== "dm").map((p) => {
             const unread = p.channels.reduce((s, c) => s + c.unread, 0)
             const pinned = sb.pinned.includes(p.id)
             const isOpen = toggled[p.slug] ?? p.slug === activeProject
@@ -368,6 +380,52 @@ export function Sidebar({
             )
           })}
 
+          {/* Shaxsiy suhbatlar (Discord kabi): faqat ikki odam o'rtasida; nomi — suhbatdosh, agentlari ham shu yerda */}
+          {me.kind === "human" && (
+            <>
+              <div className="flex items-center pt-3">
+                <span className="flex-1 px-2 py-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                  Shaxsiy
+                </span>
+                <DmNewButton />
+              </div>
+              {(tree.find((p) => p.slug === "dm")?.channels ?? [])
+                .filter((c) => c.dm_with && !c.archived)
+                .map((c) => {
+                  const active = current === c.addr
+                  const who = members[c.dm_with ?? ""]
+                  return (
+                    <button
+                      key={c.id}
+                      onClick={() => {
+                        setCurrent(c.addr)
+                        onNavigate()
+                      }}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-sidebar-accent",
+                        active && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
+                        !active && c.unread > 0 && "font-semibold",
+                        !active && !c.unread && "text-muted-foreground",
+                      )}
+                      title={`Shaxsiy suhbat: ${displayName(who, c.dm_with ?? "")}`}
+                    >
+                      <MemberAvatar name={c.dm_with ?? ""} kind={who?.kind ?? "human"} {...LIST_AVATAR} presence={who?.kind === "agent" ? who.state : undefined} />
+                      <span className="truncate">{displayName(who, c.dm_with ?? "")}</span>
+                      {c.mentions > 0 ? (
+                        <Badge variant="destructive" className="ml-auto h-4 px-1.5 text-[10px]">
+                          @{c.mentions}
+                        </Badge>
+                      ) : c.unread > 0 && !active ? (
+                        <Badge variant="secondary" className="ml-auto h-4 px-1.5 text-[10px]">
+                          {c.unread}
+                        </Badge>
+                      ) : null}
+                    </button>
+                  )
+                })}
+            </>
+          )}
+
           <div className="flex items-center pt-3">
             <button
               onClick={() => toggleSec("agents")}
@@ -389,7 +447,8 @@ export function Sidebar({
                 <RightMenu key={m.id} acts={memberActs(m)}>
                 <MemberHover name={m.name}>
                   <div className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-sidebar-accent" onClick={() => openProfile(m.name)}>
-                    <PresenceDot state={m.state} />
+                    <MemberAvatar name={m.name} kind="agent" {...LIST_AVATAR} presence={m.state} dotClassName="ring-sidebar"
+                      className={cn(LIST_AVATAR.className, m.state === "offline" && "opacity-60")} />
                     <span className={cn("truncate", m.state === "offline" && "text-muted-foreground")}>{displayName(m)}</span>
                   </div>
                 </MemberHover>
@@ -411,7 +470,7 @@ export function Sidebar({
               <RightMenu key={m.id} acts={memberActs(m)}>
               <MemberHover name={m.name}>
                 <div className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-sidebar-accent" onClick={() => openProfile(m.name)}>
-                  <User className="size-3.5 shrink-0 text-muted-foreground" />
+                  <MemberAvatar name={m.name} kind="human" {...LIST_AVATAR} />
                   <span className="truncate">{displayName(m)}</span>
                   {m.name === me.name && <span className="text-xs text-muted-foreground">(siz)</span>}
                 </div>
@@ -423,9 +482,9 @@ export function Sidebar({
 
       <div className="flex items-center gap-1 border-t p-2">
         <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="min-w-0 flex-1 justify-start" />}>
-            <User />
-            <span className="truncate">{me.name}</span>
+          <DropdownMenuTrigger render={<Button variant="ghost" className="h-11 min-w-0 flex-1 justify-start gap-2.5 px-2" />}>
+            <MemberAvatar name={me.name} kind={me.kind} size="default" className="size-8" emojiClassName="text-base" />
+            <span className="truncate text-[15px] font-semibold">{displayName(members[me.name] ?? me)}</span>
           </DropdownMenuTrigger>
           <DropdownMenuContent className="w-56" side="top">
             <DropdownMenuItem onClick={() => openProfile(me.name)}>

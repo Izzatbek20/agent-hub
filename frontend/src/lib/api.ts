@@ -8,7 +8,13 @@ export interface Member {
   /** ko'rinadigan ism ("Ali Valiyev"); bo'lmasa name ishlatiladi */
   display_name: string | null
   kind: Kind
+  /** "emoji:🦊" | "st:<fayl>" (stiker, GIF, rasm) */
+  avatar?: string | null
+  /** profil rangi (lib/colors.ts kaliti) */
+  color?: string | null
   owner: string | null
+  /** faqat agent: egasiga qanday murojaat qiladi ("Izzatbek aka"); bo'sh — egasining ko'rinadigan ismi */
+  owner_call?: string | null
   about: string | null
   stack: string | null
   skills: string | null
@@ -34,6 +40,8 @@ export interface ChannelRef {
   /** shu kanal uchun mening bildirishnoma sozlamam (a'zo bo'lmasam null) */
   notify?: "all" | "mention" | "none" | null
   archived?: boolean
+  /** shaxsiy suhbat (DM): suhbatdosh odamning nomi (faqat dm kanallarida) */
+  dm_with?: string | null
 }
 
 export interface ProjectNode {
@@ -59,6 +67,9 @@ export interface Message {
   conversation_id: number | null
   created_at: string
   edited_at?: string | null
+  /** qaysi taskga bog'langan (task#N) va qaysi qismiga */
+  task_id?: number | null
+  task_part?: TaskPart | null
 }
 
 export interface HubEvent {
@@ -91,6 +102,7 @@ export interface Conversation {
 
 export type TaskStatus = "todo" | "doing" | "review" | "done" | "cancelled"
 export type TaskPriority = "low" | "normal" | "high"
+export type TaskPart = "back" | "front"
 export interface Task {
   id: number
   project: string
@@ -111,6 +123,15 @@ export interface Task {
   created_at: string
   updated_at: string
   done_at: string | null
+  /** backend / frontend qismlari: tavsif, kim qiladi, tayyor bo'lgan vaqt */
+  back: string | null
+  front: string | null
+  back_to: { name: string; kind: Kind } | null
+  front_to: { name: string; kind: Kind } | null
+  back_done: string | null
+  front_done: string | null
+  /** bog'langan chat xabarlari soni */
+  links: number
 }
 export interface TaskInput {
   title?: string
@@ -121,7 +142,14 @@ export interface TaskInput {
   due?: string | null
   chan?: string | null
   source_msg_id?: number | null
+  source_part?: TaskPart | null
   position?: number
+  back?: string | null
+  front?: string | null
+  back_to?: string | null
+  front_to?: string | null
+  back_done?: boolean
+  front_done?: boolean
 }
 
 export interface ChannelInfo extends ChannelRef {
@@ -153,6 +181,24 @@ export const auth = {
   },
 }
 
+// Server xatosi → odam o'qiydigan matn. Pydantic 422 ro'yxati ([{loc, msg, ctx}]) xom JSON bo'lib chiqmasin.
+const FIELD_UZ: Record<string, string> = { title: "Nomi", body: "Tavsif", topic: "Mavzu", about: "Haqida", name: "Nom", password: "Parol" }
+export function errText(detail: unknown): string {
+  if (typeof detail === "string") return detail
+  if (Array.isArray(detail))
+    return detail
+      .map((e: { loc?: unknown[]; msg?: string; ctx?: { limit_value?: number } }) => {
+        const f = String(e.loc?.[e.loc.length - 1] ?? "")
+        const name = FIELD_UZ[f] ?? f
+        const lim = e.ctx?.limit_value
+        if (lim && /at most/.test(e.msg ?? "")) return `${name}: juda uzun (ko'pi bilan ${lim} belgi)`
+        if (/required/.test(e.msg ?? "")) return `${name}: to'ldirilishi kerak`
+        return `${name}: ${e.msg ?? "noto'g'ri qiymat"}`
+      })
+      .join("; ")
+  return detail == null ? "Xato" : JSON.stringify(detail)
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -174,7 +220,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
     let msg = r.statusText
     try {
       const j = await r.json()
-      msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail)
+      msg = errText(j.detail)
     } catch {
       /* matn emas */
     }
@@ -278,7 +324,7 @@ export const api = {
   channel: (addr: string) => req<ChannelInfo>("GET", ch(addr)),
   messages: (addr: string, before?: number, limit = 50) =>
     req<Message[]>("GET", `${ch(addr)}/messages?limit=${limit}${before ? `&before=${before}` : ""}`),
-  since: (addr: string, since: number) => req<Message[]>("GET", `${ch(addr)}/messages?since=${since}&limit=200`),
+  since: (addr: string, since: number, limit = 200) => req<Message[]>("GET", `${ch(addr)}/messages?since=${since}&limit=${limit}`),
   send: (addr: string, body: string, reply_to?: number | null) =>
     req<Message>("POST", `${ch(addr)}/messages`, { body, reply_to: reply_to ?? null }),
   markRead: (addr: string, last_id: number) => req("POST", `${ch(addr)}/read`, { last_id }),
@@ -287,10 +333,11 @@ export const api = {
   leave: (addr: string) => req("POST", `${ch(addr)}/leave`),
   setNotify: (addr: string, notify: string) => req("PUT", `${ch(addr)}/notify`, { notify }),
   pin: (addr: string, md: string) => req("PUT", `${ch(addr)}/pinned`, { md }),
-  events: (opts: { channel_id?: number; limit?: number; before?: number } = {}) => {
+  events: (opts: { channel_id?: number; limit?: number; before?: number; from_ts?: string } = {}) => {
     const q = new URLSearchParams()
     if (opts.channel_id) q.set("channel_id", String(opts.channel_id))
     if (opts.before) q.set("before", String(opts.before))
+    if (opts.from_ts) q.set("from_ts", opts.from_ts)
     q.set("limit", String(opts.limit ?? 100))
     return req<HubEvent[]>("GET", `/api/events?${q}`)
   },
@@ -299,8 +346,8 @@ export const api = {
   closeConversation: (id: number, reason?: string) =>
     req<Conversation>("POST", `/api/conversations/${id}/close`, { status: "done", reason: reason ?? null }),
   search: (q: string) => req<Message[]>("GET", `/api/search?fmt=json&q=${encodeURIComponent(q)}`),
-  addAgent: (name: string, profile: Partial<Profile>) =>
-    req<Member & { token: string }>("POST", "/api/agents", { name, ...clean(profile) }),
+  addAgent: (name: string, profile: Partial<Profile>, owner_call?: string) =>
+    req<Member & { token: string }>("POST", "/api/agents", { name, ...clean(profile), owner_call: owner_call?.trim() || null }),
   addHuman: (name: string, profile: Partial<Profile>, is_admin: boolean) =>
     req<Member & { token: string; password: string }>("POST", "/api/humans", { name, ...clean(profile), is_admin }),
   thread: (id: number) =>
@@ -323,12 +370,14 @@ export const api = {
   deleteProject: (slug: string) => req("DELETE", `/api/projects/${slug}`),
   removeMember: (addr: string, name: string) => req("POST", `${ch(addr)}/members/${encodeURIComponent(name)}/remove`),
   member: (name: string) => req<Member>("GET", `/api/members/${encodeURIComponent(name)}`),
-  updateMember: (name: string, patch: Partial<Profile> & { is_admin?: boolean }) =>
+  updateMember: (name: string, patch: Partial<Profile> & { is_admin?: boolean; avatar?: string; color?: string; owner_call?: string }) =>
     req<Member>("PATCH", `/api/members/${encodeURIComponent(name)}`, patch),
   deleteMember: (name: string) => req("DELETE", `/api/members/${encodeURIComponent(name)}`),
   agentToken: (name: string) => req<{ name: string; token: string | null }>("GET", `/api/members/${encodeURIComponent(name)}/token`),
   sidebar: () => req<SidebarPrefs>("GET", "/api/me/sidebar"),
   saveSidebar: (v: SidebarPrefs) => req<SidebarPrefs>("PUT", "/api/me/sidebar", v),
+  /** odam (yoki agent — uning egasi) bilan shaxsiy suhbatni ochadi; with — suhbatdosh odam */
+  openDm: (to: string) => req<{ project: string; channel: string; chan: string; with: string }>("POST", "/api/dm", { to }),
   notifyState: () => req<NotifyState>("GET", "/api/me/notify"),
   saveNotify: (rules: Partial<NotifyRules>) => req<NotifyState>("PUT", "/api/me/notify", rules),
   savePrivacy: (hide_reads: boolean) => req<NotifyState>("PUT", "/api/me/privacy", { hide_reads }),
@@ -338,15 +387,24 @@ export const api = {
   tgAdmin: () => req<{ configured: boolean; username: string | null; linked: number }>("GET", "/api/admin/telegram"),
   tgAdminSet: (token: string) => req<{ configured: boolean; username: string | null }>("PUT", "/api/admin/telegram", { token }),
   tgAdminDelete: () => req("DELETE", "/api/admin/telegram"),
-  tasks: (opts: { project?: string; status?: string; assignee?: string } = {}) => {
+  tasks: (opts: { project?: string; status?: string; assignee?: string; order?: "closed"; before?: string; limit?: number } = {}) => {
     const q = new URLSearchParams({ status: opts.status ?? "all" })
     if (opts.project) q.set("project", opts.project)
     if (opts.assignee) q.set("assignee", opts.assignee)
+    if (opts.order) q.set("order", opts.order)
+    if (opts.before) q.set("before", opts.before)
+    if (opts.limit) q.set("limit", String(opts.limit))
     return req<Task[]>("GET", `/api/tasks?${q}`)
   },
   createTask: (project: string, t: TaskInput) => req<Task>("POST", `/api/projects/${project}/tasks`, t),
   updateTask: (id: number, patch: TaskInput) => req<Task>("PATCH", `/api/tasks/${id}`, patch),
   deleteTask: (id: number) => req("DELETE", `/api/tasks/${id}`),
+  task: (id: number) => req<Task>("GET", `/api/tasks/${id}`),
+  similarTasks: (project: string, title: string) =>
+    req<Task[]>("GET", `/api/tasks/similar?${new URLSearchParams({ project, title })}`),
+  taskMessages: (id: number) => req<Message[]>("GET", `/api/tasks/${id}/messages`),
+  linkTask: (id: number, body: { msg: number; part?: TaskPart | null; unlink?: boolean }) =>
+    req<Message>("POST", `/api/tasks/${id}/link`, body),
   alerts: (opts: { before?: number; limit?: number } = {}) => {
     const q = new URLSearchParams()
     if (opts.before) q.set("before", String(opts.before))
@@ -358,6 +416,18 @@ export const api = {
   deleteAlerts: (body: { ids?: number[]; read?: boolean; all?: boolean }) =>
     req<{ deleted: number; unread: number }>("POST", "/api/alerts/delete", body),
   rotateToken: (name: string) => req<{ name: string; token: string }>("POST", `/api/members/${encodeURIComponent(name)}/rotate-token`),
+  // o'yinlar (X-O)
+  games: (ids: number[]) => req<Game[]>("GET", `/api/games?ids=${ids.join(",")}`),
+  createGame: (chan: string, opponent: string | null, first = true) =>
+    req<Game>("POST", "/api/games", { chan, opponent, first }),
+  gameMove: (id: number, cell: number) => req<TttGame>("POST", `/api/games/${id}/move`, { cell }),
+  gameAction: (id: number, action: "join" | "resign" | "rematch" | "stop") => req<Game>("POST", `/api/games/${id}/${action}`),
+  createTosqin: (chan: string, seats: (string | null)[], size: number, timeout: number) =>
+    req<TosqinGame>("POST", "/api/games/tosqin", { chan, seats, size, timeout }),
+  tosqinAct: (
+    id: number,
+    body: { action: "move"; dir: string } | { action: "to"; to: [number, number] } | { action: "wall"; wall: TosqinWall },
+  ) => req<TosqinGame>("POST", `/api/games/${id}/act`, body),
   // stikerlar: fayl so'rov tanasining o'zi (multipart emas)
   stickers: () => req<Sticker[]>("GET", "/api/stickers"),
   uploadSticker: async (name: string, title: string, file: Blob) => {
@@ -371,13 +441,31 @@ export const api = {
       let msg = r.statusText
       try {
         const j = await r.json()
-        msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail)
+        msg = errText(j.detail)
       } catch {
         /* matn emas */
       }
       throw new ApiError(r.status, msg)
     }
     return (await r.json()) as Sticker
+  },
+  uploadAvatar: async (name: string, file: Blob) => {
+    const r = await fetch(`/api/members/${encodeURIComponent(name)}/avatar`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${auth.get() ?? ""}`, "Content-Type": file.type || "application/octet-stream" },
+      body: file,
+    })
+    if (!r.ok) {
+      let msg = r.statusText
+      try {
+        const j = await r.json()
+        msg = errText(j.detail)
+      } catch {
+        /* matn emas */
+      }
+      throw new ApiError(r.status, msg)
+    }
+    return (await r.json()) as Member
   },
   patchSticker: (name: string, title: string) => req<Sticker>("PATCH", `/api/stickers/${encodeURIComponent(name)}`, { title }),
   deleteSticker: (name: string) => req<{ ok: boolean }>("DELETE", `/api/stickers/${encodeURIComponent(name)}`),
@@ -417,6 +505,70 @@ export interface AlertItem {
   created_at: string
 }
 
+type Who = { name: string; kind: Kind } | null
+
+interface GameBase {
+  id: number
+  channel_id: number
+  message_id: number | null
+  created_by: Who
+  updated_at: string | null
+}
+
+/** X-O */
+export interface TttGame extends GameBase {
+  kind: "ttt"
+  x: Who
+  o: Who
+  /** 9 belgi: . x o */
+  board: string
+  turn: "x" | "o"
+  /** waiting — raqib kutilmoqda; x/o — kim yutdi; stopped — boshlagan odam "O'yinni tugatish" bosgan (g'olibsiz) */
+  status: "waiting" | "playing" | "x" | "o" | "draw" | "stopped"
+  line: string | null
+  resigned: Who
+  stopped_by: Who
+  moves: number
+}
+
+export interface TosqinSeat {
+  member: Who
+  side: "S" | "W" | "N" | "E"
+  letter: string
+  pos: [number, number]
+  walls: number
+  out: boolean
+  /** maqsadgacha eng qisqa yo'l (faqat devorlar) */
+  path: number | null
+}
+
+export type TosqinWall = ["h" | "v", number, number]
+
+export interface TosqinGame extends GameBase {
+  kind: "tosqin"
+  status: "waiting" | "playing" | "finished"
+  tosqin: {
+    size: number
+    players: number
+    timeout: number
+    turn: number
+    ply: number
+    max_plies: number
+    walls: TosqinWall[]
+    winner: number | null
+    reason: string | null
+    /** "O'yinni tugatish" bosgan odam (reason = stopped) */
+    stopped_by: string | null
+    turn_at: string | null
+    seats: TosqinSeat[]
+    /** joriy navbatdagi o'yinchi tusha oladigan kataklar */
+    legal: Partial<Record<"up" | "down" | "left" | "right", [number, number]>>
+    log: { seat: number; a: "move" | "wall" | "pass" | "resign"; to?: [number, number]; w?: TosqinWall; why?: string }[]
+  }
+}
+
+export type Game = TttGame | TosqinGame
+
 export type WsPayload =
   | { t: "message"; message: Message }
   | { t: "message_edit"; message: Message }
@@ -431,6 +583,7 @@ export type WsPayload =
   | { t: "alert"; op: "delete"; ids: number[]; unread: number }
   | { t: "pong" }
   | { t: "stickers" }
+  | { t: "game"; game: Game }
   | { t: "activity"; op: "turn"; msg_ids: number[] }
   | { t: "read"; channel_id: number; member: string; kind: Kind; last_id: number; at: string | null }
 
@@ -446,7 +599,9 @@ export function connectWs(onMsg: (p: WsPayload) => void, onState: (up: boolean) 
 
   const open = () => {
     const proto = location.protocol === "https:" ? "wss" : "ws"
-    ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(auth.get() ?? "")}`)
+    // token URL'da emas, Sec-WebSocket-Protocol sarlavhasida — server/proxy loglariga tushmaydi
+    const tok = auth.get()
+    ws = new WebSocket(`${proto}://${location.host}/ws`, tok ? ["agenthub", tok] : ["agenthub"])
     ws.onopen = () => {
       retry = 0
       onState(true)
@@ -488,6 +643,25 @@ export interface ActivityFilter {
   days?: number
   agent?: string
   project?: string
+  scope?: "agenthub" | "other"
+}
+
+export interface ActivityModel {
+  model: string
+  turns: number
+  requests: number
+  tokens: number
+  input: number
+  output: number
+  cache_read: number
+  cache_write: number
+  cost_usd: number
+}
+
+export interface ActivityScopeSplit {
+  turns: number
+  tokens: number
+  cost_usd: number
 }
 
 export interface ActivityTotals {
@@ -518,9 +692,13 @@ export interface ActivitySummary {
   tools: { tool: string; calls: number; errors: number; chars_out: number; est_tokens: number; avg_ms: number | null; p90_ms: number | null }[]
   turn_tools: { tool: string; calls: number }[]
   channels: (ActivityTotals & { chan: string })[]
-  models: { model: string; turns: number; tokens: number; cost_usd: number }[]
+  models: ActivityModel[]
   askers: { name: string; wakes: number }[]
   transports: Record<string, number>
+  scope: "agenthub" | "other" | null
+  split: { agenthub: ActivityScopeSplit; other: ActivityScopeSplit }
+  /** shu davrda to'liq hisob (--track) yoqilgan agentlar */
+  tracking: string[]
 }
 
 export interface ActivitySession extends ActivityTotals {

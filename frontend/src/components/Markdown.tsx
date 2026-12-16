@@ -13,6 +13,8 @@ import remarkGfm from "remark-gfm"
 
 // Xom HTML render qilinmaydi (rehype-raw ishlatilmaydi) — XSS himoyasi.
 const MENTION = /(^|[^\w@/`])@([a-z0-9][a-z0-9_-]{0,63})/g
+// task#12, task#12/back — bosilsa task ochiladi (TaskParts.tsx "ah:task-open-id" ni tinglaydi)
+const TASK_REF = /(^|[^\w/`[])(task ?#(\d{1,9})(?:[/:](?:back|front)(?:end)?)?)/gi
 
 function withMentions(text: string, known: Set<string>) {
   // @nom → mention belgisi (kod bloklaridan tashqarida). Faqat haqiqiy a'zolar — "@nima" kabi oddiy so'zlar emas.
@@ -23,7 +25,8 @@ function withMentions(text: string, known: Set<string>) {
         ? p
         : p
             .replace(MENTION, (all, pre, name) => (known.has(name) ? `${pre}[@${name}](mention:${name})` : all))
-            .replace(STICKER_RX, (_, name) => `![${name}](sticker:${name})`),
+            .replace(STICKER_RX, (_, name) => `![${name}](sticker:${name})`)
+            .replace(TASK_REF, (_, pre, ref, id) => `${pre}[${ref}](task:${id})`),
     )
     .join("")
 }
@@ -99,7 +102,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[[rehypeHighlight, { detect: false, ignoreMissing: true }]]}
-        urlTransform={(url) => (/^(https?:|mailto:|mention:|sticker:|#)/i.test(url) ? url : "")}
+        urlTransform={(url) => (/^(https?:|mailto:|mention:|sticker:|task:|#)/i.test(url) ? url : "")}
         components={{
           img: ({ src, alt }) =>
             typeof src === "string" && src.startsWith("sticker:") ? (
@@ -110,6 +113,17 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
           a: ({ href, children }) =>
             href?.startsWith("mention:") ? (
               <span className="mention">{children}</span>
+            ) : href?.startsWith("task:") ? (
+              <button
+                type="button"
+                className="rounded bg-primary/10 px-1 font-mono text-[0.9em] text-primary hover:bg-primary/20"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  window.dispatchEvent(new CustomEvent("ah:task-open-id", { detail: Number(href.slice(5)) }))
+                }}
+              >
+                {children}
+              </button>
             ) : (
               <a href={href} target="_blank" rel="noreferrer noopener">
                 {children}

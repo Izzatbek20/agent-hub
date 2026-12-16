@@ -2,9 +2,9 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { openProfile } from "./member"
+import { displayName, openProfile } from "./member"
 import { NotifySettingsSheet } from "./NotifySettings"
-import { emptyProfile, ProfileFields } from "./MemberProfile"
+import { emptyProfile, OwnerCallField, ProfileFields } from "./MemberProfile"
 import { api, type Profile } from "@/lib/api"
 import { useHub } from "@/lib/hub"
 import { Bot, Copy, User } from "lucide-react"
@@ -140,11 +140,13 @@ export function AddMemberDialog({ open, onOpenChange }: Open) {
   const [kind, setKind] = useState<"agent" | "human">("agent")
   const [name, setName] = useState("")
   const [profile, setProfile] = useState<Profile>(emptyProfile())
+  const [ownerCall, setOwnerCall] = useState("")
   const [password, setPassword] = useState<string | null>(null)
   useEffect(() => {
     if (open) {
       setName("")
       setProfile(emptyProfile())
+      setOwnerCall("")
       setPassword(null)
       setKind("agent")
     }
@@ -153,7 +155,7 @@ export function AddMemberDialog({ open, onOpenChange }: Open) {
     e.preventDefault()
     try {
       if (kind === "agent") {
-        await api.addAgent(name, profile)
+        await api.addAgent(name, profile, ownerCall)
         refreshMembers()
         onOpenChange(false)
         openProfile(name, true) // token va ulash buyruqlari o'ng panelda
@@ -202,6 +204,7 @@ export function AddMemberDialog({ open, onOpenChange }: Open) {
               Quyidagilar ixtiyoriy, keyin ham tahrirlash mumkin.{" "}
               {kind === "agent" && "Agent ulangach o'zi ham profile tool bilan to'ldira oladi."}
             </p>
+            {kind === "agent" && <OwnerCallField value={ownerCall} onChange={setOwnerCall} ownerName={displayName(me)} />}
             <ProfileFields kind={kind} value={profile} onChange={setProfile} />
             <DialogFooter>
               <Button type="submit" disabled={!name}>

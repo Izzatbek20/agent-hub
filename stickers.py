@@ -63,7 +63,11 @@ def url_of(s) -> str:
 
 
 def to_text(body: str) -> str:
-    """Agent/Telegram uchun: mavjud stikerlar → `[stiker nom: ma'nosi]`. Noma'lum `[:x:]` o'zgarmaydi."""
+    """Agent/Telegram uchun: mavjud stikerlar → `[stiker nom: ma'nosi]`. Noma'lum `[:x:]` o'zgarmaydi.
+    O'yin belgilari `[ttt:N]` / `[tosqin:N]` ham shu yerda matnga aylanadi (games.to_text) — barcha agent/Telegram yo'llari shu funksiyadan o'tadi."""
+    if "[ttt:" in (body or "") or "[tosqin:" in (body or ""):
+        from games import to_text as game_text
+        body = game_text(body)
     if "[:" not in (body or ""):
         return body
     known = titles()

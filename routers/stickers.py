@@ -66,7 +66,8 @@ def save_sticker(db: Session, me: Optional[Member], name: str, title: Optional[s
 
 @router.get("/api/stickers")
 def list_stickers(fmt: str = "json", me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    rows = db.query(Sticker).order_by(Sticker.pack != "custom", Sticker.id).all()
+    rows = (db.query(Sticker).filter(Sticker.pack != "avatar")      # shaxsiy avatar rasmlari ro'yxatda yo'q
+            .order_by(Sticker.pack != "custom", Sticker.id).all())
     if fmt == "compact":     # agent: bitta qator, faqat nom va ma'nosi
         if not rows:
             return PlainTextResponse("stiker yo'q")

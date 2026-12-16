@@ -378,7 +378,7 @@ class Bot:
         d = e.get("data") or {}
         actor = html.escape(e.get("actor") or "")
         if rule == "needs_human":
-            head = "⚠️ <b>Odam kerak</b> — agentlar kelisha olmadi"
+            head = "⚠️ <b>Odam kerak</b> — agentlar zanjiri limitga yetdi, davom etishi uchun odam yozsin"
             body = f"<b>Mavzu:</b> {html.escape(str(d.get('topic') or '—'))}\n<b>Sabab:</b> {html.escape(str(d.get('reason') or '—'))}"
         elif rule == "tasks":
             title = html.escape(str(d.get("title") or ""))

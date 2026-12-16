@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from activity import record_hook, record_tool
+from activity import hook_allowed, record_hook, record_tool
 from auth import current_member, require_human
 from db import get_db
 from hub import hub
@@ -47,10 +47,28 @@ def post_tool(body: ToolIn, me: Member = Depends(_agent), db: Session = Depends(
 @router.post("/hook")
 def post_hook(body: dict, request: Request, me: Member = Depends(_agent), db: Session = Depends(get_db)):
     """agenthub-wait.mjs: turn (tokenlar) | wake | session_start | session_end."""
+    if not hook_allowed(me.id):
+        raise HTTPException(429, "faollik: juda ko'p so'rov")
     return record_hook(db, me, body, client=request.headers.get("user-agent"))
 
 
 # ------------------------------------------------------------------ ko'rish (odamlar)
+def _own(q, db: Session, me: Member):
+    """Agent faolligi: admin — hammaniki, boshqa odam — faqat o'z agentlariniki (owner_id = me)."""
+    if me.is_admin:
+        return q
+    ids = [r[0] for r in db.query(Member.id).filter(Member.owner_id == me.id, Member.kind == "agent").all()]
+    return q.filter(AgentActivity.member_id.in_(ids or [-1]))
+
+
+def _scope_ok(r: AgentActivity, scope: Optional[str]) -> bool:
+    """scope=agenthub — AgentHub ishi (boshqa ish turn'lari yo'q); scope=other — faqat --track bilan kelgan boshqa ish."""
+    if scope not in ("agenthub", "other"):
+        return True
+    other = r.kind == "turn" and (r.data or {}).get("scope") == "other"
+    return other if scope == "other" else not other
+
+
 def _filters(q, db: Session, days: int, agent: Optional[str], project: Optional[str]):
     if days > 0:
         q = q.filter(AgentActivity.ts >= datetime.utcnow() - timedelta(days=days))
@@ -103,17 +121,30 @@ def _round(s: dict) -> dict:
 
 
 @router.get("/summary")
-def summary(days: int = 7, agent: Optional[str] = None, project: Optional[str] = None,
+def summary(days: int = 7, agent: Optional[str] = None, project: Optional[str] = None, scope: Optional[str] = None,
             me: Member = Depends(require_human), db: Session = Depends(get_db)):
-    """Umumiy ko'rsatkichlar + kunlar, agentlar, tool'lar, kanallar, modellar bo'yicha."""
-    rows = _filters(db.query(AgentActivity), db, days, agent, project).order_by(AgentActivity.id).all()
+    """Umumiy ko'rsatkichlar + kunlar, agentlar, tool'lar, kanallar, modellar bo'yicha. scope: agenthub | other."""
+    rows = _own(_filters(db.query(AgentActivity), db, days, agent, project), db, me).order_by(AgentActivity.id).all()
+    split = {k: {"turns": 0, "tokens": 0, "cost_usd": 0.0} for k in ("agenthub", "other")}
+    tracking = set()
+    for r in rows:
+        if r.kind == "turn":
+            d = r.data or {}
+            sp = split["other" if d.get("scope") == "other" else "agenthub"]
+            sp["turns"] += 1
+            sp["tokens"] += _tok(r)
+            sp["cost_usd"] += r.cost_usd or 0
+            if d.get("track"):
+                tracking.add(r.member_id)
+    rows = [r for r in rows if _scope_ok(r, scope)]
     members = members_map(db)
     total = _empty()
     by_day: Dict[str, dict] = defaultdict(_empty)
     by_agent: Dict[int, dict] = defaultdict(_empty)
     by_tool: Dict[str, dict] = defaultdict(lambda: {"calls": 0, "errors": 0, "ms": [], "chars_out": 0, "est_tokens": 0})
     by_chan: Dict[int, dict] = defaultdict(_empty)
-    by_model: Dict[str, dict] = defaultdict(lambda: {"turns": 0, "tokens": 0, "cost_usd": 0.0})
+    by_model: Dict[str, dict] = defaultdict(lambda: {"turns": 0, "requests": 0, "tokens": 0, "input": 0, "output": 0,
+                                                     "cache_read": 0, "cache_write": 0, "cost_usd": 0.0})
     by_asker: Dict[int, dict] = defaultdict(lambda: {"wakes": 0})
     transports: Dict[str, int] = defaultdict(int)
     reply_s: List[int] = []
@@ -136,11 +167,30 @@ def summary(days: int = 7, agent: Optional[str] = None, project: Optional[str] =
             t["est_tokens"] += r.est_tokens or 0
             transports[r.transport or "?"] += 1
         elif r.kind == "turn":
-            mm = by_model[r.model or "?"]
-            mm["turns"] += 1
-            mm["tokens"] += _tok(r)
-            mm["cost_usd"] += r.cost_usd or 0
             d = r.data or {}
+            parts = d.get("models") if isinstance(d.get("models"), list) else None
+            if parts:     # model bo'yicha aniq bo'linma (yangi hook)
+                for p in parts:
+                    mm = by_model[p.get("model") or "?"]
+                    mm["turns"] += 1
+                    mm["requests"] += p.get("requests") or 0
+                    mm["input"] += p.get("input") or 0
+                    mm["output"] += p.get("output") or 0
+                    mm["cache_read"] += p.get("cache_read") or 0
+                    cw = (p.get("cache_write_5m") or 0) + (p.get("cache_write_1h") or 0)
+                    mm["cache_write"] += cw
+                    mm["tokens"] += (p.get("input") or 0) + (p.get("output") or 0) + (p.get("cache_read") or 0) + cw
+                    mm["cost_usd"] += p.get("cost_usd") or 0
+            else:
+                mm = by_model[r.model or "?"]
+                mm["turns"] += 1
+                mm["requests"] += r.requests or 0
+                mm["input"] += r.input_tokens or 0
+                mm["output"] += r.output_tokens or 0
+                mm["cache_read"] += r.cache_read or 0
+                mm["cache_write"] += r.cache_write or 0
+                mm["tokens"] += _tok(r)
+                mm["cost_usd"] += r.cost_usd or 0
             if d.get("reply_s") is not None:
                 reply_s.append(d["reply_s"])
             for k, v in (d.get("tools") or {}).items():
@@ -190,6 +240,9 @@ def summary(days: int = 7, agent: Optional[str] = None, project: Optional[str] =
                          key=lambda x: -x["tokens"]),
         "askers": sorted(({"name": mname(k), **v} for k, v in by_asker.items()), key=lambda x: -x["wakes"])[:15],
         "transports": dict(transports),
+        "scope": scope if scope in ("agenthub", "other") else None,
+        "split": {k: {**v, "cost_usd": round(v["cost_usd"], 4)} for k, v in split.items()},
+        "tracking": sorted(mname(i) for i in tracking),
     }
 
 
@@ -219,9 +272,9 @@ def _chans(db: Session, rows) -> dict:
 @router.get("/feed")
 def feed(days: int = 0, agent: Optional[str] = None, project: Optional[str] = None, kind: Optional[str] = None,
          session: Optional[str] = None, turn: Optional[int] = None, before: Optional[int] = None, limit: int = 100,
-         me: Member = Depends(require_human), db: Session = Depends(get_db)):
+         scope: Optional[str] = None, me: Member = Depends(require_human), db: Session = Depends(get_db)):
     """Xom jurnal (eng yangisi birinchi). session/turn bilan — bitta sessiya yoki turn tafsiloti."""
-    q = _filters(db.query(AgentActivity), db, days, agent, project)
+    q = _own(_filters(db.query(AgentActivity), db, days, agent, project), db, me)
     if kind:
         q = q.filter(AgentActivity.kind.in_(kind.split(",")))
     if session:
@@ -231,15 +284,16 @@ def feed(days: int = 0, agent: Optional[str] = None, project: Optional[str] = No
     if before:
         q = q.filter(AgentActivity.id < before)
     rows = q.order_by(AgentActivity.id.desc()).limit(max(1, min(limit, 500))).all()
+    rows = [r for r in rows if _scope_ok(r, scope)]
     members, chans = members_map(db), _chans(db, rows)
     return {"items": [_row(r, members, chans) for r in rows]}
 
 
 @router.get("/sessions")
 def sessions(days: int = 7, agent: Optional[str] = None, project: Optional[str] = None, limit: int = 50,
-             me: Member = Depends(require_human), db: Session = Depends(get_db)):
+             scope: Optional[str] = None, me: Member = Depends(require_human), db: Session = Depends(get_db)):
     """Claude Code sessiyalari: qachon ochildi/yopildi, nechta turn, token, narx, javoblar."""
-    rows = (_filters(db.query(AgentActivity), db, days, agent, None)
+    rows = (_own(_filters(db.query(AgentActivity), db, days, agent, None), db, me)
             .filter(AgentActivity.session_id.isnot(None)).order_by(AgentActivity.id).all())
     pid = None
     if project:
@@ -248,6 +302,8 @@ def sessions(days: int = 7, agent: Optional[str] = None, project: Optional[str] 
     members = members_map(db)
     ss: Dict[str, dict] = {}
     for r in rows:
+        if not _scope_ok(r, scope):
+            continue
         s = ss.get(r.session_id)
         if not s:
             m = members.get(r.member_id)
@@ -285,8 +341,9 @@ def by_messages(ids: str, me: Member = Depends(require_human), db: Session = Dep
         raise HTTPException(422, "ids — vergul bilan raqamlar")
     if not want:
         return {}
-    tools = (db.query(AgentActivity).filter(AgentActivity.kind == "tool", AgentActivity.tool.in_(("send", "ask")),
-                                            AgentActivity.message_id.in_(want)).all())
+    tools = (_own(db.query(AgentActivity), db, me).filter(AgentActivity.kind == "tool",
+                                                         AgentActivity.tool.in_(("send", "ask")),
+                                                         AgentActivity.message_id.in_(want)).all())
     turn_ids = {t.turn_id for t in tools if t.turn_id}
     turns = {t.id: t for t in db.query(AgentActivity).filter(AgentActivity.id.in_(turn_ids)).all()} if turn_ids else {}
     out = {}

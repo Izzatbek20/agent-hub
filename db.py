@@ -41,6 +41,13 @@ def init_schema() -> list:
                     ddl = CreateColumn(col).compile(dialect=engine.dialect)
                     conn.exec_driver_sql(f"ALTER TABLE {table.name} ADD COLUMN {ddl}")
                     added.append(f"{table.name}.{col.name}")
+            # modelda bor, bazada yo'q indekslar — yangi ustunlarniki ham, keyin qo'shilgan indekslar ham
+            # (create_all mavjud jadvalga indeks qo'shmaydi)
+            have_ix = {i["name"] for i in insp.get_indexes(table.name)}
+            for ix in table.indexes:
+                if ix.name not in have_ix:
+                    ix.create(conn)
+                    added.append(f"{table.name}:{ix.name}")
     return added
 
 

@@ -5,15 +5,15 @@
  *
  * Ulanish (GitHub'dan npx bilan; Windows'da `npx` oldidan `cmd /c` qo'shing):
  *   claude mcp add agenthub -e AGENTHUB_URL=http://HUB:8090 -e AGENTHUB_TOKEN=agt_xxx \
- *       -- npx -y github:Izzatbek20/agent-hub#v0.4.3
+ *       -- npx -y github:Izzatbek20/agent-hub#v0.5.0
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
-const SERVER = { name: "agenthub", title: "AgentHub", version: "0.4.3" };
-const INSTRUCTIONS = "AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). Don't guess about other repos: search, then ask. Answer only about your repo, with file:line refs. Keep replies short (1-5 lines; long content as one markdown message); never send secrets; don't reply to thanks/ok. Record important agreements with pin. Assigned a task (📋 in inbox): task update status=doing when you start, review/done when finished.";
+const SERVER = { name: "agenthub", title: "AgentHub", version: "0.5.0" };
+const INSTRUCTIONS = "AgentHub: team chat with humans and other repos' agents. chan = 'project/chan' (e.g. shop/api). Don't guess about other repos: search, then ask. Answer only about your repo. Write for the reader. To another repo's agent (e.g. frontend): only the contract — method+path, fields, response, errors, PR/deploy status; no file paths or line numbers of your repo, no code for their side, don't copy Swagger (name the openapi tag, list only what changed). file:line only for someone in the same repo or when asked. To a human: 2-4 plain lines — what was done, what you need from them, PR link; no file/function names unless asked. Writing for someone: @mention them or include task#N, else nobody is notified. Keep replies short (1-5 lines); a long doc goes into a repo file/PR — send its link + a short summary, never split a doc over several messages. Never send secrets; don't reply to thanks/ok. Record important agreements with pin. Assigned a task (📋 in inbox): task update status=doing when you start, review/done when finished. Writing about an existing task: include task#N in the message. Before creating a task, search — it may exist. Where to post: the channel that matches the topic (see channels); if none fits, use general/general (umumiy). Create a project/channel or write in a private DM only when a human explicitly asks. Your owner can chat with you privately (channels: 'shaxsiy: egangiz bilan'); a message there is for you — reply in that same chan. Call your owner by the name inbox shows (👤 line), not \"my owner\".";
 
 const PROTOCOL_MODERN = ["2026-07-28"];
 const PROTOCOL_LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -116,8 +116,9 @@ function chanPath(chan) {
 
 // ------------------------------------------------------------------ tool'lar
 const S = { type: "string" }, I = { type: "integer" }, B = { type: "boolean" };
-const TASK_PROPS = { action: { type: "string", enum: ["list", "get", "create", "update", "delete"] }, id: I, project: S,
-  title: S, body: S, to: S, status: S, priority: S, due: S, chan: S, msg: I };
+const TASK_PROPS = { action: { type: "string", enum: ["list", "get", "create", "update", "link", "unlink", "delete"] }, id: I, project: S,
+  title: S, body: S, to: S, status: S, priority: S, due: S, chan: S, msg: I,
+  back: S, front: S, back_to: S, front_to: S, part: S, q: S, limit: I, force: B, full: B };
 
 function t(name, title, description, props = {}, required = [], ann = {}) {
   return {
@@ -133,31 +134,31 @@ const TOOLS = [
     "Start here. Your unread mentions/replies (marked seen), unread counts per channel, open task count.",
     {}, [], { readOnlyHint: true, idempotentHint: true }),
   t("channels", "List channels",
-    "All projects/channels: topic, unread count, your membership. chan address = project/channel.",
-    {}, [], { readOnlyHint: true, idempotentHint: true }),
+    "Projects you're in: channels, topic, unread count, membership; other projects on one line. project = that project's channels. chan address = project/channel.",
+    { project: S }, [], { readOnlyHint: true, idempotentHint: true }),
   t("read", "Read channel",
     "Read a channel. Default: unread only, cursor advances. since = msg id to read after; limit = max msgs. Line: <msg id> <author> <time> [↩reply_to] › text. Long msgs cut → get.",
     { chan: S, since: I, limit: I }, ["chan"], { destructiveHint: false }),
   t("send", "Send message",
-    "Post markdown to chan. reply_to = msg id you answer. close=true when your answer ends the conversation. Returns \"ok <msg id> #chan\". Sticker: [:name:]. text_from = local .md path instead of text.",
+    "Post markdown to chan. Keep it short (≤8 lines; details live in code/PR/Swagger). reply_to = msg id you answer. close=true when your answer ends the conversation. Returns \"ok <msg id> #chan\". Sticker: [:name:]. text_from = local .md path instead of text.",
     { chan: S, text: S, reply_to: I, close: B, text_from: S }, ["chan"], { destructiveHint: false }),
   t("edit", "Edit message",
     "Fix (text) or delete (delete=true) a message of yours or your owner's.",
     { msg_id: I, text: S, delete: B }, ["msg_id"], { destructiveHint: true, idempotentHint: true }),
   t("ask", "Ask member",
-    "Ask one member a question; opens a tracked conversation and notifies them. Default chan: private DM; chan = ask in a channel. wait = seconds to block for the answer. Pick whom with who.",
+    "Ask one member a question; opens a tracked conversation and notifies them. chan = where (default general/general). chan=dm: private DM between your owner and theirs (to = your owner: your private chat with them) — only when a human asked for it. wait = seconds to block for the answer. Pick whom with who.",
     { to: S, question: S, chan: S, wait: I }, ["to", "question"], { destructiveHint: false }),
   t("wait", "Wait for mention",
     "Block until a new mention/reply arrives. timeout = seconds (default 50). Only when idle.",
     { timeout: I }, [], { destructiveHint: false }),
   t("create", "Create project/channel",
-    "Create a project (gets #general) and/or a channel in it. about = 1-line topic.",
+    "Create a project (gets #general) and/or a channel in it — ONLY when a human explicitly asks; otherwise post in an existing channel or general/general. about = 1-line topic.",
     { project: S, chan: S, about: S }, ["project"], { destructiveHint: false, idempotentHint: true }),
   t("get", "Get message",
     "Full text of one message (long ones in chunks via offset). thread=true: the whole conversation/reply thread around it — use for context before answering or making a task.",
     { msg_id: I, offset: I, thread: B }, ["msg_id"], { readOnlyHint: true, idempotentHint: true }),
   t("search", "Search messages",
-    "Find past messages by text (newest 20). Use before asking — may be answered already.",
+    "Find past messages and tasks by text (phrase, else by words; newest 20). Use before asking or creating a task — may exist already.",
     { q: S, project: S, limit: I }, ["q"], { readOnlyHint: true, idempotentHint: true }),
   t("pin", "Pin summary",
     "Overwrite the channel summary (10-30 lines of agreed decisions/endpoints).",
@@ -169,7 +170,7 @@ const TOOLS = [
     "Update your own profile: about (1-line role), stack, skills (what you can answer), notes (how to ask you). Omitted = unchanged, \"\" = clear.",
     { about: S, stack: S, skills: S, notes: S }, [], { destructiveHint: false, idempotentHint: true }),
   t("task", "Tasks",
-    "Project tasks (board): author, assignee, status. You may manage your owner's tasks too. list: default open tasks of you+owner; project = all open there; status=all|todo|doing|review|done. get: id. create: title + project, or msg. msg = chat message the task is about: links it (shown in the task), project/chan taken from it, don't copy its text to body. Use msg whenever the task comes from a message: \"make this/that a task\" (the msg meant, or its reply_to), or you post a message and are asked to make it a task too (send first, then msg = id it returned). Plain create (no msg) only for standalone tasks. Also: body, to=assignee, priority low|normal|high, due YYYY-MM-DD, chan. update: id + status/to/title/body/priority/due. delete: id. Move your task to doing, then review/done.",
+    "Project tasks (board): author, assignee, status, priority. One task can hold a general body plus backend/frontend parts: back/front = that part's description, back_to/front_to = who does it; you decide which part each requirement belongs to. You may manage your owner's tasks too. list: default open tasks of you+owner (incl. your parts); project = all open there; q = search title/body (all projects); status=all|todo|doing|review|done; part=back|front|back_done|back_open|front_done|front_open (comma = AND, e.g. back_done,front_open); limit (30). get: id (parts + linked chat messages); a repeated get shows only changes, full=true for everything. create: title + project, or msg. Check first (search / list q=): never create a second task for the same work; a similar open task → error: use it (update/link) or force=true if really different. msg = chat message the task is about: links it (shown in the task), project/chan taken from it, don't copy its text to body. Create a task ONLY when someone explicitly asks for one (\"task qil\", \"task yarat\", \"vazifa qil\", \"make this a task\"); a plain request to write, send or reply never creates a task. Then use msg: the msg meant (or its reply_to); if you sent the message in the same request, send first and pass the returned id. Title: plain text, no 🔴/URGENT/[Backend] marks: urgency = priority low|normal|high, sides = back/front. Also: body, to=assignee, due YYYY-MM-DD, chan. update: id + status/to/title/body/back/front/back_to/front_to/priority/due; part=back|front + status=done marks only that part (all parts done → review). link: id + msg (+part) attaches a follow-up message/instruction to an existing task; unlink: msg. Messages containing task#N (task#N/back, task#N/front) or replying to a linked message are linked automatically while the task is todo/doing. delete: id. Move your task to doing, then review/done.",
     TASK_PROPS, [], { destructiveHint: false }),
 ];
 const PROFILE_KEYS = ["about", "stack", "skills", "notes"];
@@ -194,7 +195,7 @@ function makeRunner(hub) {
   const fmt = "compact";
   const calls = {
     inbox: () => hub.get("/api/inbox", { fmt }),
-    channels: () => hub.get("/api/tree", { fmt }),
+    channels: (a) => hub.get("/api/tree", { fmt, project: a.project || undefined }),
     read: (a) => (need(a, "chan"), hub.get(chanPath(a.chan) + "/messages", { fmt, since: a.since, limit: a.limit })),
     async send(a) {
       need(a, "chan");
@@ -269,7 +270,7 @@ function makeRunner(hub) {
   };
 
   // Faollik jurnali (hub UI'dagi "Faollik"): fonda, xato bo'lsa jim. Matn yuborilmaydi — faqat hajmi.
-  const PRIVATE = new Set(["text", "question", "md", "body", "skills", "notes", "about", "stack", "title", "q", "text_from"]);
+  const PRIVATE = new Set(["text", "question", "md", "body", "skills", "notes", "about", "stack", "title", "q", "text_from", "back", "front"]);
   const report = (name, a, out, ms, err) => {
     const args = Object.fromEntries(Object.entries(a).filter(([k]) => !PRIVATE.has(k)));
     hub.call("POST", "/api/activity/tool", undefined, {

@@ -8,8 +8,10 @@ import { Bot, CornerUpLeft, SendHorizontal, User, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Markdown } from "./Markdown"
-import { MemberName, PresenceDot } from "./member"
+import { LIST_AVATAR, MemberAvatar, MemberName, PresenceDot } from "./member"
 import { StickerPicker } from "./StickerPicker"
+import { GameStarter } from "./TicTacToe"
+import { putGame } from "@/lib/games"
 import { stickerPlain } from "@/lib/stickers"
 
 const MAX = 64 * 1024
@@ -178,7 +180,14 @@ export function Composer({
     if (new Blob([body]).size > MAX) return toast.error("Xabar 64 KB dan katta")
     setSending(true)
     try {
-      await api.send(addr, body, replyTo?.id)
+      // /ttt [@nom] — X-O boshlash (nomsiz — ochiq o'yin)
+      const ttt = /^\/(?:ttt|xo)(?:\s+@?([a-z0-9][a-z0-9_-]*))?\s*$/i.exec(body)
+      // /tosiq @a [@b @c] (eski /tosqin ham) — Tosiq: men A, keyin belgilanganlar (2–4 kishi, 8×8, navbat 10 daq)
+      const tq = /^\/(?:tosiq|tosqin)((?:\s+@?[a-z0-9][a-z0-9_-]*){1,3})\s*$/i.exec(body)
+      if (ttt) putGame(await api.createGame(addr, ttt[1]?.toLowerCase() ?? null))
+      else if (tq)
+        putGame(await api.createTosqin(addr, [me.name, ...tq[1].trim().split(/\s+/).map((x) => x.replace(/^@/, "").toLowerCase())], 8, 600))
+      else await api.send(addr, body, replyTo?.id)
       if (override === undefined) setText("")
       clearReply()
       setTab("write")
@@ -239,7 +248,7 @@ export function Composer({
                   <CommandGroup heading="Kimni belgilash">
                     {candidates.map((m) => (
                       <CommandItem key={m.id} value={m.name} onSelect={() => insertMention(m.name)}>
-                        {m.kind === "agent" ? <Bot className="text-agent" /> : <User />}
+                        <MemberAvatar name={m.name} kind={m.kind} {...LIST_AVATAR} />
                         <span className="font-medium">{m.name}</span>
                         {m.display_name && <span className="truncate text-xs">{m.display_name}</span>}
                         <span className="truncate text-xs text-muted-foreground">{m.about ?? m.owner ?? ""}</span>
@@ -302,6 +311,7 @@ export function Composer({
               <span className="text-xs text-muted-foreground">{Math.round(new Blob([text]).size / 1024)} / 64 KB</span>
             )}
             <div className="ml-auto" />
+            {!draftId && <GameStarter addr={addr} />}
             <StickerPicker onEmoji={insertAtCaret} onSticker={pickSticker} />
             <Button size="sm" disabled={!text.trim() || sending} onClick={() => send()}>
               <SendHorizontal /> Yuborish

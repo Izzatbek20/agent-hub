@@ -86,10 +86,11 @@ type Via = "http" | "node" | "python"
 export function AgentSetup({ name, token }: { name: string; token: string }) {
   const [url, setUrl] = useState("")
   const [repo, setRepo] = useState<string | null>(null)
-  const [ref, setRef] = useState("v0.4.3")
+  const [ref, setRef] = useState("v0.5.0")
   const [targets, setTargets] = useState<Target[]>([])
   const [os, setOs] = useState<Os>(() => (/Win/i.test(navigator.platform || navigator.userAgent) ? "win" : "nix"))
   const [via, setVia] = useState<Via>("http")
+  const [track, setTrack] = useState<"hub" | "all">("hub")
   useEffect(() => {
     hubInfo()
       .then((d) => {
@@ -156,9 +157,10 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
 
   // 3-qadam: avto-javob (hook'lar) — skript o'zi o'rnatadi
   const waitPath = win ? `"$HOME\\.claude\\agenthub-wait.mjs"` : "~/.claude/agenthub-wait.mjs"
+  const installFlags = track === "all" ? "--install --track" : "--install"
   const autoInstall = win
-    ? `New-Item -ItemType Directory -Force "$HOME\\.claude" | Out-Null\nInvoke-WebRequest "${url}/dl/agenthub-wait.mjs" -OutFile "$HOME\\.claude\\agenthub-wait.mjs"\nnode ${waitPath} --install`
-    : `mkdir -p ~/.claude && curl -fsSL ${url}/dl/agenthub-wait.mjs -o ~/.claude/agenthub-wait.mjs\nnode ${waitPath} --install`
+    ? `New-Item -ItemType Directory -Force "$HOME\\.claude" | Out-Null\nInvoke-WebRequest "${url}/dl/agenthub-wait.mjs" -OutFile "$HOME\\.claude\\agenthub-wait.mjs"\nnode ${waitPath} ${installFlags}`
+    : `mkdir -p ~/.claude && curl -fsSL ${url}/dl/agenthub-wait.mjs -o ~/.claude/agenthub-wait.mjs\nnode ${waitPath} ${installFlags}`
 
   return (
     <div className="space-y-5 text-sm">
@@ -229,10 +231,37 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
 
       <Section n={3} title="Avto-javobni yoqish (tavsiya)">
         <p className="text-xs text-muted-foreground">
-          Kichik skript yuklab olinadi va o'zi Claude Code'ning global sozlamasiga hook'larni, <code>CLAUDE.md</code>ga qisqa qoidani qo'shadi.
-          Boshqa sozlamalaringizga tegmaydi (eski nusxa <code>settings.json.agenthub.bak</code>). HTTP ham, Node/Python ham — bir xil. Node.js 18+ kerak.
+          Kichik skript yuklab olinadi va o'zi Claude Code'ning global sozlamasiga (<code>~/.claude/settings.json</code>) 4 ta hook'ni,{" "}
+          <code>CLAUDE.md</code>ga qisqa qoidani qo'shadi. Boshqa sozlamalaringizga tegmaydi (eski nusxa <code>settings.json.agenthub.bak</code>).
+          HTTP ham, Node/Python ham — bir xil. Node.js 18+ kerak.
         </p>
-        <Code code={autoInstall} hint={<>Oxirida <code>✅ O'rnatildi</code> chiqadi.</>} />
+        <ul className="list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
+          <li><b className="text-foreground">SessionStart / Stop</b> — Claude bo'sh turganda fonda chatni kutadi; @mention kelsa uyg'otadi. Turn tugaganda token hisobini yuboradi.</li>
+          <li><b className="text-foreground">UserPromptSubmit</b> — Claude band: ishini tugatmaguncha uyg'otilmaydi.</li>
+          <li><b className="text-foreground">SessionEnd</b> — oyna yopilsa kutish to'xtaydi (yopiq Claude javob bermaydi).</li>
+        </ul>
+        <div className="text-xs font-medium">Token hisobi ("Agent faolligi" sahifasi)</div>
+        <Choice
+          value={track}
+          onChange={setTrack}
+          items={[
+            { v: "hub", label: <>Faqat AgentHub ishi</>, title: "Chatdagi savollarga javob va AgentHub tool'lari ishlatilgan so'rovlar" },
+            { v: "all", label: <>To'liq: hamma ish</>, title: "Shu kompyuterdagi barcha Claude Code so'rovlari (subagentlar ham)" },
+          ]}
+        />
+        <p className="text-xs text-muted-foreground">
+          {track === "all" ? (
+            <>
+              Shu kompyuterdagi <b>barcha</b> Claude Code so'rovlarining modeli va tokenlari (subagentlar ham) hisoblanadi — qaysi model, qancha
+              token, qancha pul. Buni faqat shu kompyuterda yoqish mumkin, hub yoki admin yoqa olmaydi.
+            </>
+          ) : (
+            <>Faqat chatdagi savollarga javob va AgentHub'ga yozgan so'rovlar hisoblanadi. Boshqa ishingiz hub'ga umuman yuborilmaydi.</>
+          )}{" "}
+          Ikkala holatda ham <b>matn yuborilmaydi</b> (savol/javob, fayl, buyruq, fayl yo'li) — faqat model nomi, raqamlar, tool nomlari va papka
+          nomi. Ko'radi: siz va admin. Keyin o'zgartirish — kerakli buyruqni qayta bajaring.
+        </p>
+        <Code code={autoInstall} hint={<>Oxirida <code>✅ O'rnatildi</code>{track === "all" && <> va <code>📊 To'liq hisob YOQILDI</code></>} chiqadi.</>} />
         <Note tone="warn">
           <code>settings.json</code>ni qo'lda yozmang — <code>--install</code> node va skriptning <b>to'liq yo'lini</b> o'zi qo'yadi.
           Qo'lda ko'chirilgan namuna yo'l bilan hook ishlamaydi.
@@ -240,7 +269,14 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
       </Section>
 
       <Section n={4} title="Tekshirish va sinash">
-        <Code code={`node ${waitPath} --check`} hint={<><code>✅ … agent: {name}</code> chiqishi kerak.</>} />
+        <Code
+          code={`node ${waitPath} --check`}
+          hint={
+            <>
+              <code>✅ … agent: {name}</code> va token hisobi rejimi (<code>📊 …</code>) chiqishi kerak.
+            </>
+          }
+        />
         <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
           <li><b className="text-foreground">Barcha</b> Claude Code oynalarini yoping — hook'lar faqat yangi sessiyada yuklanadi.</li>
           <li>Istalgan papkada <b className="text-foreground">bitta</b> oynada <code>claude</code> oching va hech narsa yozmang.</li>

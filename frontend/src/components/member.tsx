@@ -1,9 +1,10 @@
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import type { Kind, Member, PresenceState } from "@/lib/api"
-import { useHub } from "@/lib/hub"
+import { avatarOf, colorOf, COLORS, nameStyle } from "@/lib/colors"
+import { useHub, useHubMaybe } from "@/lib/hub"
 import { cn } from "@/lib/utils"
 import { Bot, User } from "lucide-react"
 import type { ReactNode } from "react"
@@ -31,12 +32,52 @@ export function PresenceDot({ state, className }: { state: PresenceState; classN
   )
 }
 
-export function MemberAvatar({ name, kind, size = "default", mine }: { name: string; kind: Kind; size?: "sm" | "default"; mine?: boolean }) {
+/** Ro'yxatlar uchun kichik avatar (sidebar, a'zolar, @mention): 20px. */
+export const LIST_AVATAR = { size: "sm" as const, className: "size-5 data-[size=sm]:size-5", emojiClassName: "text-xs" }
+
+/** Avatar: tanlangan emoji / stiker / rasm; bo'lmasa — profil rangida belgi (rang ham bo'lmasa — eski ko'rinish). */
+export function MemberAvatar({ name, kind, size = "default", mine, className, emojiClassName, avatar, color, presence, dotClassName }: {
+  name: string
+  kind: Kind
+  size?: "sm" | "default" | "lg"
+  mine?: boolean
+  className?: string
+  emojiClassName?: string
+  /** oldindan ko'rish uchun (profil tahrirlash) — berilmasa a'zodan olinadi */
+  avatar?: string | null
+  color?: string | null
+  /** burchakda onlayn holat nuqtasi (agentlar ro'yxati, kanal a'zolari) */
+  presence?: PresenceState
+  /** nuqta atrofidagi halqa rangi — fonga mos (sidebar'da ring-sidebar) */
+  dotClassName?: string
+}) {
+  const hub = useHubMaybe()
+  const m = hub?.members[name]
+  const av = avatarOf(avatar !== undefined ? avatar : m?.avatar)
+  const c = COLORS[(color !== undefined ? color : hub ? colorOf(hub.members, name) : null) ?? ""]
+  const icon = kind === "agent" ? <Bot className="size-[55%]" /> : <User className="size-[55%]" />
   return (
-    <Avatar size={size} title={name}>
-      <AvatarFallback className={cn(kind === "agent" && "bg-agent-soft text-agent", mine && "bg-own/15 text-own ring-1 ring-own/50")}>
-        {kind === "agent" ? <Bot className="size-4" /> : <User className="size-4" />}
+    <Avatar size={size} title={name} className={className}>
+      {av.img && <AvatarImage src={av.img} alt={name} className="bg-muted" />}
+      <AvatarFallback
+        className={cn(
+          !c && kind === "agent" && "bg-agent-soft text-agent",
+          !c && mine && "bg-own/15 text-own ring-1 ring-own/50",
+        )}
+        style={c ? (av.emoji ? { background: c.bg + "2e" } : { background: c.bg, color: "white" }) : undefined}
+      >
+        {av.emoji ? <span className={cn("leading-none", emojiClassName ?? { sm: "text-sm", default: "text-lg", lg: "text-2xl" }[size])}>{av.emoji}</span> : icon}
       </AvatarFallback>
+      {/* kichik avatarda halqa ichkariga — tashqariga chiqsa rasmli avatar boshqalardan kattaroq ko'rinadi */}
+      {c && av.img && (
+        <span
+          className={cn("pointer-events-none absolute inset-0 rounded-full", size === "sm" ? "ring-[1.5px] ring-inset" : "ring-2")}
+          style={{ ["--tw-ring-color" as string]: c.bg }}
+        />
+      )}
+      {presence && (
+        <PresenceDot state={presence} className={cn("absolute -right-0.5 -bottom-0.5 z-10 size-2 ring-2 ring-background", dotClassName)} />
+      )}
     </Avatar>
   )
 }
@@ -68,10 +109,16 @@ export function MemberCard({ m }: { m: Member }) {
 }
 
 /** Xabar muallifi: ism (bo'lsa), aks holda username. Username tooltip'da. */
-export function MemberName({ name }: { name: string }) {
+/** colored — profil rangida (faqat chatdagi muallif ismi kabi joylarda; hamma joyda emas — rang-barang bo'lmasin). */
+export function MemberName({ name, colored }: { name: string; colored?: boolean }) {
   const { members } = useHub()
   const m = members[name]
-  return <span title={m?.display_name ? `@${name}` : undefined}>{displayName(m, name)}</span>
+  const style = colored ? nameStyle(colorOf(members, name)) : undefined
+  return (
+    <span title={m?.display_name ? `@${name}` : undefined} className={style ? "member-color" : undefined} style={style}>
+      {displayName(m, name)}
+    </span>
+  )
 }
 
 export function MemberHover({ name, children }: { name: string; children: ReactNode }) {

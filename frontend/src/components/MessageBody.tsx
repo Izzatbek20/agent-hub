@@ -7,6 +7,9 @@ import { ChevronDown, ChevronUp, Copy, Maximize2 } from "lucide-react"
 import { useLayoutEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Markdown } from "./Markdown"
+import { TicTacToe } from "./TicTacToe"
+import { TosqinCard } from "./Tosqin"
+import { GAME_ONLY_RX } from "@/lib/games"
 
 /** Shundan baland xabar yig'ilgan holda ko'rsatiladi (px). */
 const COLLAPSE_AT = 360
@@ -24,6 +27,12 @@ export const openThread = (msgId: number) => window.dispatchEvent(new CustomEven
 export const openMessage = (m: Message) => window.dispatchEvent(new CustomEvent("ah:message", { detail: m }))
 
 export function MessageBody({ m }: { m: Message }) {
+  const game = GAME_ONLY_RX.exec(m.body)
+  if (game) return game[1] === "tosqin" ? <TosqinCard id={Number(game[2])} /> : <TicTacToe id={Number(game[2])} />
+  return <TextBody m={m} />
+}
+
+function TextBody({ m }: { m: Message }) {
   const inner = useRef<HTMLDivElement>(null)
   const [tall, setTall] = useState(false)
   const [fullH, setFullH] = useState(0)

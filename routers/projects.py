@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
@@ -13,8 +13,8 @@ from db import get_db
 from hub import hub
 from models import Channel, ChannelMember, Conversation, Event, Member, Message, Notification, Project, Task
 from schemas import ArchiveIn, ChannelIn, ChannelPatch, NotifyIn, PinIn, ProjectIn, ProjectPatch, ReadIn
-from services import (addr, advance_read, check_slug, emit_event, get_channel, get_project, iso, members_map,
-                      membership, purge_channels, purge_messages)
+from services import (DM_PROJECT, addr, advance_read, can_see, check_slug, dm_pair, dm_slug, emit_event, get_channel,
+                      get_project, iso, members_map, membership, purge_channels, purge_messages)
 
 router = APIRouter(prefix="/api")
 
@@ -126,9 +126,43 @@ def list_channels(project: str, fmt: str = "json", me: Member = Depends(current_
             for c in chans]
 
 
+def _dm_visible(me: Member, chans: list, members: dict) -> list:
+    """dm projectidagi men ko'ra oladigan suhbatlar — har odam juftligi uchun bittasi (asosiysi: nomlardan
+    yasalgan slug, bo'lmasa eng eskisi). Eski agent ↔ agent / agent ↔ odam kanallari shu juftlikka yopilgan,
+    lekin ro'yxatda chiqmaydi. Juftliksiz eski kanallar hech kimga chiqmaydi."""
+    best = {}
+    for c in chans:
+        pair = dm_pair(c)
+        if not pair or not can_see(me, c):
+            continue
+        key = (pair, c.dm_agent)                  # odam ↔ o'z agenti — har agent uchun alohida
+        a, b = members.get(pair[0]), members.get(pair[1])
+        canon = dm_slug(a, b) if a and b and not c.dm_agent else None
+        cur = best.get(key)
+        if cur is None or (c.slug == canon and cur.slug != canon) or (cur.slug != canon and c.id < cur.id):
+            best[key] = c
+    return sorted(best.values(), key=lambda c: c.slug)
+
+
+def _dm_with(me: Member, c: Channel, members: dict) -> Optional[str]:
+    """Suhbatdosh (men uchun): juftlikdagi ikkinchi odam; agent uchun — egasining suhbatdoshi.
+    Odam ↔ o'z agenti: egasiga — agent, agentga — egasi."""
+    pair = dm_pair(c)
+    if not pair:
+        return None
+    if c.dm_agent:
+        other = members.get(c.dm_agent if me.id == c.dm_a else c.dm_a)
+        return other.name if other else None
+    who = me.id if me.kind == "human" else me.owner_id
+    other = members.get(pair[1] if pair[0] == who else pair[0])
+    return other.name if other else None
+
+
 @router.get("/tree")
-def tree(fmt: str = "json", me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    """UI sidebar uchun: hamma projectlar va kanallar bitta so'rovda. fmt=compact — agentlar uchun matn."""
+def tree(fmt: str = "json", project: Optional[str] = None, all_: bool = Query(False, alias="all"),
+         me: Member = Depends(current_member), db: Session = Depends(get_db)):
+    """UI sidebar uchun: hamma projectlar va kanallar bitta so'rovda. fmt=compact — agentlar uchun matn:
+    a'zo bo'lingan projectlar to'liq, qolganlari bitta qatorda (project= — faqat shu project, all=true — hammasi)."""
     unread, mentions, joined, last = _unread_maps(db, me)
     notify = dict(db.query(ChannelMember.channel_id, ChannelMember.notify).filter(ChannelMember.member_id == me.id).all())
     chans = db.query(Channel).order_by(Channel.slug).all()
@@ -137,35 +171,53 @@ def tree(fmt: str = "json", me: Member = Depends(current_member), db: Session = 
         by_p.setdefault(c.project_id, []).append(c)
     if fmt == "compact":
         # agent uchun: arxiv kanallar va begona DM'lar ko'rsatilmaydi (nofaol/keraksiz)
-        lines, hidden = [], 0
-        for p in db.query(Project).order_by(Project.slug).all():
-            cs = [c for c in by_p.get(p.id, []) if p.slug != "dm" or c.id in joined]
+        lines, hidden, other = [], 0, []
+        members = members_map(db)
+        projs = db.query(Project).order_by(Project.slug).all()
+        if project:
+            projs = [p for p in projs if p.slug == project.strip().lower()]
+            if not projs:
+                raise HTTPException(404, f"'{project}' degan project yo'q")
+        mine_p = {c.project_id for c in chans if c.id in joined}
+        for p in projs:
+            cs = _dm_visible(me, by_p.get(p.id, []), members) if p.slug == DM_PROJECT else by_p.get(p.id, [])
             hidden += sum(1 for c in cs if c.archived_at)
             cs = [c for c in cs if not c.archived_at]
             if not cs:
+                continue
+            if not (project or all_) and mine_p and p.id not in mine_p:
+                other.append(f"{p.slug} ({len(cs)})")
                 continue
             lines.append(p.slug + (f" — {p.about}" if p.about else ""))
             for c in cs:
                 u, m = unread.get(c.id, 0), mentions.get(c.id, 0)
                 bits = (["a'zo"] if c.id in joined else []) + ([f"{u} yangi"] if u else []) + ([f"@{m}"] if m else [])
+                topic = (("shaxsiy: egangiz bilan (faqat siz ikkovingiz; bu yerdagi xabar sizga)" if c.dm_agent
+                          else f"shaxsiy: egangiz ↔ {_dm_with(me, c, members)}")
+                         if dm_pair(c) and me.kind == "agent" else c.topic)
                 lines.append(f"  #{addr(p, c)}" + (f" [{', '.join(bits)}]" if bits else "")
-                             + (f" — {c.topic}" if c.topic else ""))
+                             + (f" — {topic}" if topic else ""))
+        if other:
+            lines.append(f"a'zo bo'lmagan projectlar: {', '.join(other)} — kanallari: channels project=<nom>")
         if hidden:
             lines.append(f"(+{hidden} arxivlangan kanal — read bilan o'qish mumkin)")
         return PlainTextResponse("\n".join(lines) or "kanal yo'q")
-    out, mine = [], my_ids(db, me)
+    out, mine, members = [], my_ids(db, me), members_map(db)
     for p in db.query(Project).order_by(Project.slug).all():
         d = project_json(p)
         d["can_delete"] = can_delete_project(me, p, mine)
+        # shaxsiy suhbatlar (dm): faqat men ishtirok etganlari, juftlik bo'yicha bittadan; dm_with — suhbatdosh
+        cs = _dm_visible(me, by_p.get(p.id, []), members) if p.slug == DM_PROJECT else by_p.get(p.id, [])
         d["channels"] = [{**channel_json(p, c, unread.get(c.id, 0), mentions.get(c.id, 0), c.id in joined,
-                                         last.get(c.id, 0)), "notify": notify.get(c.id)} for c in by_p.get(p.id, [])]
+                                         last.get(c.id, 0)), "notify": notify.get(c.id),
+                          **({"dm_with": _dm_with(me, c, members)} if dm_pair(c) else {})} for c in cs]
         out.append(d)
     return out
 
 
 @router.get("/channels/{project}/{chan}")
 def channel_info(project: str, chan: str, me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    p, c = get_channel(db, project, chan)
+    p, c = get_channel(db, project, chan, me)
     members = members_map(db)
     rows = db.query(ChannelMember).filter(ChannelMember.channel_id == c.id).all()
     mine = next((r for r in rows if r.member_id == me.id), None)
@@ -181,7 +233,7 @@ def channel_info(project: str, chan: str, me: Member = Depends(current_member), 
 
 @router.post("/channels/{project}/{chan}/join")
 def join(project: str, chan: str, me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    _, c = get_channel(db, project, chan)
+    _, c = get_channel(db, project, chan, me)
     membership(db, c, me)
     db.commit()
     return {"ok": True}
@@ -189,7 +241,7 @@ def join(project: str, chan: str, me: Member = Depends(current_member), db: Sess
 
 @router.post("/channels/{project}/{chan}/leave")
 def leave(project: str, chan: str, me: Member = Depends(current_member), db: Session = Depends(get_db)):
-    p, c = get_channel(db, project, chan)
+    p, c = get_channel(db, project, chan, me)
     cm = db.get(ChannelMember, (c.id, me.id))
     if cm:
         db.delete(cm)
@@ -202,7 +254,7 @@ def leave(project: str, chan: str, me: Member = Depends(current_member), db: Ses
 def remove_member(project: str, chan: str, name: str, me: Member = Depends(current_member),
                   db: Session = Depends(get_db)):
     """Odam istalgan a'zoni kanaldan chiqaradi (o'zini ham). Eslatma: kimnidir @mention qilsangiz, u qayta qo'shiladi."""
-    p, c = get_channel(db, project, chan)
+    p, c = get_channel(db, project, chan, me)
     m = db.query(Member).filter(Member.name == name.lstrip("@").lower(), Member.deleted_at.is_(None)).first()
     if not m:
         raise HTTPException(404, f"'{name}' degan a'zo yo'q")
@@ -226,7 +278,7 @@ def remove_member(project: str, chan: str, name: str, me: Member = Depends(curre
 def channel_reads(project: str, chan: str, me: Member = Depends(current_member), db: Session = Depends(get_db)):
     """"Kim ko'rdi": a'zolarning o'qish kursorlari (+ agent bildirishnomani inbox/get'da ko'rgan xabarlar — `extra`).
     hide_reads yoqqanlar va o'chirilganlar ro'yxatda yo'q. Xabar bo'yicha hisob klientda: last_id >= msg.id."""
-    _, c = get_channel(db, project, chan)
+    _, c = get_channel(db, project, chan, me)
     members = members_map(db)
     out, cur = [], {}
     for cm in db.query(ChannelMember).filter(ChannelMember.channel_id == c.id):
@@ -250,7 +302,7 @@ def set_notify(project: str, chan: str, body: NotifyIn, me: Member = Depends(cur
                db: Session = Depends(get_db)):
     if body.notify not in ("all", "mention", "none"):
         raise HTTPException(422, "notify: all | mention | none")
-    _, c = get_channel(db, project, chan)
+    _, c = get_channel(db, project, chan, me)
     membership(db, c, me).notify = body.notify
     db.commit()
     return {"ok": True}
@@ -259,7 +311,7 @@ def set_notify(project: str, chan: str, body: NotifyIn, me: Member = Depends(cur
 @router.post("/channels/{project}/{chan}/read")
 def mark_read(project: str, chan: str, body: ReadIn, me: Member = Depends(current_member),
               db: Session = Depends(get_db)):
-    _, c = get_channel(db, project, chan)
+    _, c = get_channel(db, project, chan, me)
     cm = membership(db, c, me)
     if advance_read(db, cm, body.last_id, me):
         (db.query(Notification)
@@ -273,7 +325,7 @@ def mark_read(project: str, chan: str, body: ReadIn, me: Member = Depends(curren
 @router.put("/channels/{project}/{chan}/pinned")
 def put_pinned(project: str, chan: str, body: PinIn, me: Member = Depends(current_member),
                db: Session = Depends(get_db)):
-    p, c = get_channel(db, project, chan)
+    p, c = get_channel(db, project, chan, me)
     if c.archived_at:
         raise HTTPException(423, f"#{addr(p, c)} arxivlangan — xulosani o'zgartirib bo'lmaydi")
     md = (body.md or "").strip()
@@ -307,7 +359,7 @@ def _human(me: Member):
 def patch_channel(project: str, chan: str, body: ChannelPatch, me: Member = Depends(current_member),
                   db: Session = Depends(get_db)):
     _human(me)
-    p, c = get_channel(db, project, chan)
+    p, c = get_channel(db, project, chan, me)
     old = addr(p, c)
     if body.slug is not None:
         slug = check_slug(body.slug, "kanal slug")
@@ -326,7 +378,7 @@ def patch_channel(project: str, chan: str, body: ChannelPatch, me: Member = Depe
 def clear_channel(project: str, chan: str, me: Member = Depends(current_member), db: Session = Depends(get_db)):
     """Kanaldagi barcha xabarlarni o'chiradi (kanal, a'zolar va xulosa qoladi)."""
     _human(me)
-    p, c = get_channel(db, project, chan)
+    p, c = get_channel(db, project, chan, me)
     n = purge_messages(db, [c.id])
     db.query(Conversation).filter(Conversation.channel_id == c.id).delete(synchronize_session=False)
     db.query(ChannelMember).filter(ChannelMember.channel_id == c.id).update({"last_read_id": 0}, synchronize_session=False)
@@ -341,7 +393,7 @@ def clear_channel(project: str, chan: str, me: Member = Depends(current_member),
 @router.delete("/channels/{project}/{chan}")
 def delete_channel(project: str, chan: str, me: Member = Depends(current_member), db: Session = Depends(get_db)):
     _human(me)
-    p, c = get_channel(db, project, chan)
+    p, c = get_channel(db, project, chan, me)
     a = addr(p, c)
     purge_channels(db, [c.id])
     emit_event(db, "channel.deleted", p.id, None, None, me.id, {"chan": a})
@@ -393,7 +445,7 @@ def archive_channel(project: str, chan: str, body: ArchiveIn, me: Member = Depen
                     db: Session = Depends(get_db)):
     """Arxivlash: xabarlar saqlanadi, lekin yozib bo'lmaydi; sidebar'da "Arxiv" ostiga tushadi."""
     _human(me)
-    p, c = get_channel(db, project, chan)
+    p, c = get_channel(db, project, chan, me)
     if bool(c.archived_at) != body.archived:
         c.archived_at = datetime.utcnow() if body.archived else None
         emit_event(db, "channel.archived" if body.archived else "channel.unarchived", p.id, c.id, None, me.id,

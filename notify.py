@@ -12,7 +12,7 @@ RULES = {
     "mention": "Meni belgilashganda (@ism)",
     "reply": "Xabarimga javob berishganda",
     "agent_mention": "Agentimni belgilashganda yoki unga javob yozishganda",
-    "needs_human": "“Odam kerak” — agentlar kelisha olmadi",
+    "needs_human": "“Odam kerak” — agentlar zanjiri limitga yetdi",
     "tasks": "Menga yoki agentimga task berilganda / ularning tasklari holati o'zgarganda",
     "errors": "Xato, limit, bloklangan xabar",
     "my_agents": "Mening agentlarim yozganda",
@@ -127,8 +127,17 @@ def targets(db, p: dict, where: str, humans: list):
         return None, []
     members = {m.id: m for m in db.query(Member).all()}
     out = []
+
+    def pair_of(cid):
+        """Shaxsiy suhbat (DM) bo'lsa — faqat shu ikki odam; boshqa kanal — None (cheklov yo'q)."""
+        c = db.get(Channel, cid) if cid else None
+        return {c.dm_a, c.dm_b} if c is not None and c.dm_a else None
+
     if p["t"] == "message":
         msg = dict(p["message"])
+        pair = pair_of(msg.get("channel_id"))
+        if pair is not None:
+            humans = [h for h in humans if h.id in pair]
         cms = {r.member_id: r.notify for r in db.query(ChannelMember)
                .filter(ChannelMember.channel_id == msg["channel_id"])}
         parent = db.get(Message, msg["reply_to"]) if msg.get("reply_to") else None
@@ -149,6 +158,9 @@ def targets(db, p: dict, where: str, humans: list):
     rule = event_rule(e["type"])
     if not rule:
         return None, []
+    pair = pair_of(e.get("channel_id"))
+    if pair is not None:
+        humans = [h for h in humans if h.id in pair]
     chan = None
     if e.get("channel_id"):
         c = db.get(Channel, e["channel_id"])

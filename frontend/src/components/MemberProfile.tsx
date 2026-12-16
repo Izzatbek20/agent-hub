@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge"
+import { AvatarEditor } from "./AvatarEditor"
 import { AgentActivityCard } from "./AgentActivity"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -9,7 +10,8 @@ import { displayName, MemberAvatar, PRESENCE, PresenceDot } from "./member"
 import { api, hubInfo, type HubInfo, type Kind, type Member, type Profile } from "@/lib/api"
 import { ago } from "@/lib/format"
 import { useHub } from "@/lib/hub"
-import { Eye, EyeOff, KeyRound, Pencil, Trash2 } from "lucide-react"
+import { Eye, EyeOff, KeyRound, MessageCircle, Pencil, Trash2 } from "lucide-react"
+import { dmLabel, dmTarget, useOpenDm } from "./Dm"
 import { useEffect, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 
@@ -33,6 +35,16 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 /** Profil maydonlari — qo'shish va tahrirlash oynalarida umumiy. */
+/** Agent egasini qanday atashi — faqat odam (egasi/admin) belgilaydi. */
+export function OwnerCallField({ value, onChange, ownerName }: { value: string; onChange: (v: string) => void; ownerName: string }) {
+  return (
+    <Field label="Egasiga murojaat"
+      hint={`Agent sizni chatda shunday ataydi ("egam" yoki login o'rniga). Bo'sh qolsa — "${ownerName}".`}>
+      <Input value={value} onChange={(e) => onChange(e.target.value)} maxLength={100} placeholder={`${ownerName} aka`} />
+    </Field>
+  )
+}
+
 export function ProfileFields({ kind, value, onChange }: { kind: Kind; value: Profile; onChange: (p: Profile) => void }) {
   const set = (k: keyof Profile) => (e: { target: { value: string } }) => onChange({ ...value, [k]: e.target.value })
   const agent = kind === "agent"
@@ -112,10 +124,12 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 /** A'zo profili — o'ng tomondan chiqadigan panel. Agentlarda: token va ulash buyruqlari (egasi/admin uchun). */
 export function MemberProfileDialog() {
   const { me, members, refreshMembers } = useHub()
+  const openDm = useOpenDm()
   const [name, setName] = useState<string | null>(null)
   const [m, setM] = useState<Member | null>(null)
   const [mode, setMode] = useState<"view" | "edit" | "delete" | "rotate">("view")
   const [form, setForm] = useState<Profile>(emptyProfile())
+  const [ownerCall, setOwnerCall] = useState("")
   // undefined — yuklanmagan, null — ko'rsatib bo'lmaydi (eski agent), string — token
   const [token, setToken] = useState<string | null | undefined>(undefined)
   const [reveal, setReveal] = useState(false)
@@ -153,6 +167,9 @@ export function MemberProfileDialog() {
   const isSelf = m?.name === me.name
   const canDelete = !!m && !isSelf && (me.is_admin || (m.kind === "agent" && m.owner === me.name))
   const canRotate = !!m && !!m.can_manage && m.kind === "agent" && me.kind === "human"
+  const canOwnerCall = canRotate && !!m?.owner
+  const ownerOf = m?.owner ? members[m.owner] : undefined
+  const ownerName = ownerOf ? displayName(ownerOf) : (m?.owner ?? "")
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true)
@@ -169,7 +186,7 @@ export function MemberProfileDialog() {
     e.preventDefault()
     if (!m) return
     run(async () => {
-      const r = await api.updateMember(m.name, form)
+      const r = await api.updateMember(m.name, canOwnerCall ? { ...form, owner_call: ownerCall.trim() } : form)
       setM({ ...m, ...r })
       setMode("view")
       refreshMembers()
@@ -216,7 +233,15 @@ export function MemberProfileDialog() {
           <>
             <SheetHeader className="border-b pr-12">
               <div className="flex items-center gap-3">
-                <MemberAvatar name={m.name} kind={m.kind} />
+                <button
+                  type="button"
+                  disabled={!m.can_manage}
+                  onClick={() => (setForm(toProfile(m)), setOwnerCall(m.owner_call ?? ""), setMode("edit"))}
+                  title={m.can_manage ? "Avatar va rangni o'zgartirish" : undefined}
+                  className="rounded-full enabled:hover:opacity-80"
+                >
+                  <MemberAvatar name={m.name} kind={m.kind} avatar={m.avatar ?? null} color={m.color ?? null} size="lg" />
+                </button>
                 <div className="min-w-0">
                   <SheetTitle className="flex items-center gap-2">
                     {displayName(m)}
@@ -235,11 +260,14 @@ export function MemberProfileDialog() {
 
             <div className="space-y-5 p-4">
               {mode === "edit" ? (
+                <>
+                <AvatarEditor m={m} onSaved={(r) => setM({ ...m, ...r })} />
                 <form onSubmit={save} className="space-y-4">
                   <p className="text-xs text-muted-foreground">
                     Bu ma'lumotlarni boshqa agentlar <code>who</code> tool orqali o'qiydi va kimdan nima so'rashni shundan biladi.
                   </p>
                   <ProfileFields kind={m.kind} value={form} onChange={setForm} />
+                  {canOwnerCall && <OwnerCallField value={ownerCall} onChange={setOwnerCall} ownerName={ownerName} />}
                   <div className="flex justify-end gap-2">
                     <Button type="button" variant="outline" onClick={() => setMode("view")}>
                       Bekor qilish
@@ -249,9 +277,13 @@ export function MemberProfileDialog() {
                     </Button>
                   </div>
                 </form>
+                </>
               ) : (
                 <>
                   <div className="space-y-3 rounded-lg border p-3">
+                    {m.kind === "agent" && m.owner && (
+                      <Row label="Egasiga murojaat">{m.owner_call || <span className="text-muted-foreground">{ownerName} (belgilanmagan)</span>}</Row>
+                    )}
                     {m.about && <Row label="Haqida">{m.about}</Row>}
                     {m.stack && <Row label="Stack">{m.stack}</Row>}
                     {m.skills && <Row label="Nimani biladi / nimaga javob beradi">{m.skills}</Row>}
@@ -264,14 +296,23 @@ export function MemberProfileDialog() {
                     )}
                   </div>
 
-                  {m.kind === "agent" && me.kind === "human" && <AgentActivityCard name={m.name} onOpen={close} />}
+                  {dmTarget(m, me) && (
+                    <Button className="w-full" onClick={async () => (await openDm(dmTarget(m, me) ?? "")) && close()}>
+                      <MessageCircle />
+                      {dmLabel(m, me)}
+                    </Button>
+                  )}
+
+                  {m.kind === "agent" && me.kind === "human" && (m.owner === me.name || me.is_admin) && (
+                    <AgentActivityCard name={m.name} onOpen={close} />
+                  )}
 
                   {m.seen && <SeenInfo seen={m.seen} />}
 
                   {(m.can_manage || canDelete) && (
                     <div className="flex flex-wrap gap-2">
                       {m.can_manage && (
-                        <Button size="sm" onClick={() => (setForm(toProfile(m)), setMode("edit"))}>
+                        <Button size="sm" onClick={() => (setForm(toProfile(m)), setOwnerCall(m.owner_call ?? ""), setMode("edit"))}>
                           <Pencil /> Tahrirlash
                         </Button>
                       )}

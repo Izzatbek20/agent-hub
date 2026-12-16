@@ -117,6 +117,26 @@ function Mini({ label, value }: { label: string; value: ReactNode }) {
 }
 
 // ------------------------------------------------------------------ sahifa
+/** Qaysi ish ko'rinyapti: AgentHub / boshqa ish (to'liq hisob) ulushi. */
+function ScopeNote({ sum }: { sum: ActivitySummary }) {
+  const o = sum.split.other
+  if (!o.turns && !sum.tracking.length)
+    return (
+      <p className="text-xs text-muted-foreground">
+        Faqat AgentHub bilan bog'liq so'rovlar hisoblanadi. Agentning hamma ishini (qaysi model, qancha token) ko'rish uchun agent egasi o'z
+        kompyuterida <code>agenthub-wait.mjs --install --track</code> bajaradi — matn yuborilmaydi.
+      </p>
+    )
+  const a = sum.split.agenthub
+  return (
+    <p className="text-xs text-muted-foreground">
+      AgentHub ishi: {a.turns} turn, {fmtTok(a.tokens)} token, {fmtUsd(a.cost_usd)} · Boshqa ish: {o.turns} turn, {fmtTok(o.tokens)} token,{" "}
+      {fmtUsd(o.cost_usd)}
+      {sum.tracking.length > 0 && <> · To'liq hisob yoqilgan: {sum.tracking.map((n) => "@" + n).join(", ")}</>}
+    </p>
+  )
+}
+
 function Tile({ icon, label, value, sub, tone }: { icon: ReactNode; label: string; value: ReactNode; sub?: ReactNode; tone?: string }) {
   return (
     <div className="rounded-lg border p-3">
@@ -240,10 +260,11 @@ export function ActivityView({
   panelOpen: boolean
   onTogglePanel: () => void
 }) {
-  const { tree, members } = useHub()
+  const { tree, members, me } = useHub()
   const [days, setDays] = useState(7)
   const [agent, setAgent] = useState(() => hashQuery().get("agent") ?? "")
   const [project, setProject] = useState("")
+  const [scope, setScope] = useState<"" | "agenthub" | "other">("")
   const [tab, setTab] = useState("overview")
   const [sum, setSum] = useState<ActivitySummary | null>(null)
   const [sessions, setSessions] = useState<ActivitySession[]>([])
@@ -266,7 +287,10 @@ export function ActivityView({
     return () => window.removeEventListener("hashchange", read)
   }, [])
 
-  const f: ActivityFilter = useMemo(() => ({ days, agent: agent || undefined, project: project || undefined }), [days, agent, project])
+  const f: ActivityFilter = useMemo(
+    () => ({ days, agent: agent || undefined, project: project || undefined, scope: scope || undefined }),
+    [days, agent, project, scope],
+  )
   const load = useCallback(() => {
     setBusy(true)
     Promise.all([api.activitySummary(f), api.activitySessions({ ...f })])
@@ -292,7 +316,7 @@ export function ActivityView({
   }, [load])
 
   const agents = Object.values(members)
-    .filter((m) => m.kind === "agent")
+    .filter((m) => m.kind === "agent" && (me.is_admin || m.owner === me.name))   // server ham shunday cheklaydi
     .map((m) => m.name)
     .sort()
   const t = sum?.total
@@ -338,6 +362,17 @@ export function ActivityView({
               </option>
             ))}
         </select>
+        <select
+          className={cn(SELECT_CLS, "h-7 w-auto max-w-48 text-xs")}
+          value={scope}
+          onChange={(e) => setScope(e.target.value as typeof scope)}
+          aria-label="Qaysi ish"
+          title="Boshqa ish — AgentHub'ga aloqasi yo'q so'rovlar (faqat agent egasi kompyuterida to'liq hisobni yoqsa keladi)"
+        >
+          <option value="">Ish: hammasi</option>
+          <option value="agenthub">Faqat AgentHub</option>
+          <option value="other">Boshqa ish (to'liq hisob)</option>
+        </select>
         <Button size="icon-sm" variant="ghost" className="ml-auto" onClick={load} disabled={busy} aria-label="Yangilash">
           <RefreshCw className={cn(busy && "animate-spin")} />
         </Button>
@@ -355,6 +390,7 @@ export function ActivityView({
           <TabsContent value="overview" className="space-y-3">
             {t && (
               <>
+                <ScopeNote sum={sum!} />
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                   <Tile icon={<Zap className="size-3.5" />} label="Token" value={fmtTok(t.tokens)} sub={sum!.cache_hit ? `${Math.round(sum!.cache_hit * 100)}% keshdan` : undefined} />
                   <Tile icon={<Gauge className="size-3.5" />} label="Narx (API)" value={fmtUsd(t.cost_usd)} sub={t.replies ? `javob boshiga ${fmtUsd(t.cost_usd / t.replies)}` : undefined} />
@@ -465,7 +501,9 @@ export function ActivityView({
                     head={
                       <tr className="text-left">
                         <th className="px-3 py-2 font-medium">Model</th>
-                        <th className={TH}>Turn</th>
+                        <th className={TH}>So'rov</th>
+                        <th className={TH} title="kirish + keshga yozish + keshdan o'qish">Kirish</th>
+                        <th className={TH}>Chiqish</th>
                         <th className={TH}>Token</th>
                         <th className={TH}>Narx</th>
                       </tr>
@@ -474,7 +512,9 @@ export function ActivityView({
                     {sum!.models.map((m) => (
                       <tr key={m.model} className="border-t">
                         <td className="max-w-40 truncate px-3 py-1.5 font-mono text-xs">{m.model}</td>
-                        <td className={TD}>{m.turns}</td>
+                        <td className={TD}>{m.requests || m.turns}</td>
+                        <td className={TD}>{fmtTok(m.input + m.cache_write + m.cache_read)}</td>
+                        <td className={TD}>{fmtTok(m.output)}</td>
                         <td className={TD}>{fmtTok(m.tokens)}</td>
                         <td className={TD}>{fmtUsd(m.cost_usd)}</td>
                       </tr>
@@ -765,10 +805,29 @@ function TurnDialog({ id, onClose }: { id: number | null; onClose: () => void })
               <Tile icon={<Bell className="size-3.5" />} label="Javoblar" value={d.replies?.length ?? 0} sub={d.cwd ? String(d.cwd).replace(/\\/g, "/").split("/").pop() : undefined} />
             </div>
             <TokenSplit t={t} />
-            {d.scope === "agenthub" && (
+            {d.scope === "agenthub" && !d.track && (
               <p className="text-xs text-muted-foreground">
                 Bu turn foydalanuvchi so'rovi bilan boshlangan — faqat AgentHub tool'ini chaqirgan so'rov va undan keyingisi hisoblandi.
               </p>
+            )}
+            {d.scope === "other" && (
+              <p className="text-xs text-muted-foreground">
+                AgentHub'ga aloqasi yo'q ish — agent egasi o'z kompyuterida to'liq hisobni yoqqan. Faqat model va tokenlar keladi, matn yo'q.
+              </p>
+            )}
+            {Array.isArray(d.models) && d.models.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {(d.models as { model: string; requests: number; output: number; cost_usd: number | null }[]).map((m) => (
+                  <Badge key={m.model} variant="outline" className="font-mono text-[11px] font-normal">
+                    {m.model} · {m.requests} so'rov · {fmtTok(m.output)} chiqish · {fmtUsd(m.cost_usd ?? 0)}
+                  </Badge>
+                ))}
+                {d.sub_requests ? (
+                  <Badge variant="secondary" className="text-[11px] font-normal">
+                    shundan subagent: {d.sub_requests}
+                  </Badge>
+                ) : null}
+              </div>
             )}
             {d.tools && Object.keys(d.tools).length > 0 && (
               <div className="flex flex-wrap gap-1.5">
