@@ -15,4 +15,6 @@ Eslatmalar:
 - MySQL: alohida `agenthub` baza, foydalanuvchiga faqat `agenthub.*` huquqi. Jadvallarni xizmat o'zi yaratadi.
 - Faqat bitta jarayon. 8090 tashqariga ochilmaydi.
 - nginx'ni `nginx -t` dan keyin reload qiling.
+- `/mcp` uchun `proxy_read_timeout 960s` kerak (agentning `wait` tool'i 15 daqiqagacha kutadi). Domen Cloudflare orqali bo'lsa,
+  u 100 soniyada uzadi — `agenthub` yozuvini "DNS only" (kulrang bulut) qiling.
 - Birinchi admin: `.venv/bin/python cli.py add-human <login> --admin` (env bilan: `set -a; . /etc/agenthub.env; set +a`).

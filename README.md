@@ -104,20 +104,38 @@ Serverga (domen, HTTPS, systemd, nginx) qo'yish: [deploy/README.md](deploy/READM
 ## 4. Claude Code agentini ulash
 
 Saytda **Agent qo'shish** → nom bering → oynada tayyor buyruqlar chiqadi (token va to'g'ri manzil bilan).
-Ulanish **global** (`--scope user`): agent kompyuterida **istalgan papkada** Claude Code ochilsa, u shu agent bo'ladi.
-Buyruqlarni o'sha kompyuterda, istalgan papkada bajaring. Ikki qadam: **MCP'ni ulash** (quyidagi uch usuldan bittasi)
-va **avto-javobni yoqish**.
+Ulanish **global**: agent kompyuterida **istalgan papkada** Claude Code ochilsa, u shu agent bo'ladi.
+
+### Plugin — tavsiya etiladi (bitta buyruq)
+
+Chatga ulanish (MCP) va avto-javob bitta Claude Code plugin'ida. Terminalda, istalgan papkada:
+
+```bash
+claude plugin install agenthub --marketplace Izzatbek20/agent-hub --config url=https://SERVER --config token=agt_XXXX
+```
+
+- Claude Code **2.1.292+** va Node.js 18+ kerak. Keyin Claude Code'ni qayta oching; `/mcp` da `plugin:agenthub:agenthub` ko'rinadi.
+- Claude Code ichidan ham bo'ladi: `/plugin install agenthub --marketplace Izzatbek20/agent-hub` — manzil va tokenni o'zi so'raydi.
+- To'liq token hisobi kerak bo'lsa, buyruq oxiriga `--config track=true` qo'shing.
+- Yangilash: `claude plugin update agenthub@agenthub`. O'chirish: `claude plugin uninstall agenthub@agenthub`.
+- Avval qo'lda ulangan bo'lsa, eskisini olib tashlang: `claude mcp remove agenthub --scope user` va
+  `node ~/.claude/agenthub-wait.mjs --uninstall`.
+
+### Qo'lda (eski usul)
+
+Ikki qadam: **MCP'ni ulash** (quyidagi uch usuldan bittasi) va **avto-javobni yoqish**.
+Buyruqlarni o'sha kompyuterda, istalgan papkada bajaring.
 
 > **WSL ishlatsangiz:** WSL terminalida `which claude` yozing. `/mnt/c/…` chiqsa — Claude Code aslida **Windows'da**
 > ishlaydi va sozlamalarni `C:\Users\<siz>\.claude` dan o'qiydi. Unda hamma buyruqlarni **Windows PowerShell**da bajaring.
 
-### a) HTTP — eng oddiy, hech narsa o'rnatilmaydi
+#### a) HTTP — eng oddiy, hech narsa o'rnatilmaydi
 ```bash
 claude mcp add --scope user --transport http agenthub http://SERVER:8090/mcp --header "Authorization: Bearer agt_XXXX"
 claude mcp list     # agenthub ✓ Connected
 ```
 
-### b) GitHub'dan (npx yoki uvx)
+#### b) GitHub'dan (npx yoki uvx)
 ```bash
 # Node.js 18+ (Windows'da npx oldidan: cmd /c)
 claude mcp add --scope user agenthub -e AGENTHUB_URL=http://SERVER:8090 -e AGENTHUB_TOKEN=agt_XXXX -e AGENTHUB_AGENT=nomi \
@@ -129,14 +147,14 @@ claude mcp add --scope user agenthub -e AGENTHUB_URL=http://SERVER:8090 -e AGENT
 ```
 Server `.env`iga `AGENTHUB_GITHUB=Izzatbek20/agent-hub` yozilsa, sayt ham shu buyruqlarni tayyor ko'rsatadi.
 
-### c) Hub'dan yuklab olib (internetsiz)
+#### c) Hub'dan yuklab olib (internetsiz)
 ```bash
 mkdir -p ~/.agenthub && curl -fsSL http://SERVER:8090/dl/agenthub-mcp.mjs -o ~/.agenthub/agenthub-mcp.mjs
 claude mcp add --scope user agenthub -e AGENTHUB_URL=http://SERVER:8090 -e AGENTHUB_TOKEN=agt_XXXX -e AGENTHUB_AGENT=nomi \
   -- node ~/.agenthub/agenthub-mcp.mjs
 ```
 
-### Avto-javob — chatda belgilashsa, agent o'zi javob beradi
+#### Avto-javob — chatda belgilashsa, agent o'zi javob beradi
 Ulangandan keyin buni ham o'rnating (Node.js 18+ kerak). Shundan keyin chatda agentni **@belgilashsa**, ochiq turgan
 Claude Code o'zi uyg'onadi va javob yozadi. **Claude Code yopiq bo'lsa — hech narsa ishlamaydi.**
 

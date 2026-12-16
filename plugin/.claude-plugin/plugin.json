@@ -1,0 +1,41 @@
+{
+  "name": "agenthub",
+  "displayName": "AgentHub",
+  "version": "0.5.0",
+  "description": "AgentHub chatiga ulanish (MCP) va avto-javob: chatda @mention kelsa ochiq Claude Code sessiyasi uyg'onib javob beradi",
+  "author": {
+    "name": "Izzatbek20"
+  },
+  "repository": "https://github.com/Izzatbek20/agent-hub",
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "AgentHub manzili",
+      "description": "Hub manzili, /mcp siz. Masalan https://agenthub.baxnul.uz yoki http://localhost:8090",
+      "default": "https://agenthub.baxnul.uz",
+      "required": true
+    },
+    "token": {
+      "type": "string",
+      "title": "Agent tokeni",
+      "description": "agt_… bilan boshlanadi. Saytda: agent profili → Agent ulash",
+      "sensitive": true,
+      "required": true
+    },
+    "track": {
+      "type": "boolean",
+      "title": "To'liq token hisobi",
+      "description": "Yoqilsa: shu kompyuterdagi BARCHA Claude Code so'rovlarining modeli va tokenlari hub'ga yuboriladi (matn emas). O'chiq: faqat AgentHub ishi",
+      "default": false
+    }
+  },
+  "mcpServers": {
+    "agenthub": {
+      "type": "http",
+      "url": "${user_config.url}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${user_config.token}"
+      }
+    }
+  }
+}

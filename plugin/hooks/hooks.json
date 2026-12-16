@@ -1,0 +1,10 @@
+{
+  "description": "AgentHub avto-javob: Claude bo'sh turganda chatdan @mention kutadi, kelsa sessiyani uyg'otadi",
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/agenthub-wait.mjs"], "asyncRewake": true }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/agenthub-wait.mjs"], "asyncRewake": true }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/agenthub-wait.mjs", "--busy"] }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/agenthub-wait.mjs", "--stop"] }] }],
+    "PreToolUse": [{ "matcher": "mcp__plugin_agenthub_agenthub__.*", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/agenthub-wait.mjs", "--allow"] }] }]
+  }
+}

@@ -65,12 +65,6 @@ function targetsOf(d: HubInfo): Target[] {
   const out: Target[] = [
     { label: "Boshqa kompyuter (Wi-Fi IP)", url: d.public_url, hint: "Ofis Wi-Fi'sidagi boshqa kompyuter. Hub IP'si o'zgarsa, qayta ulash kerak bo'ladi." },
   ]
-  if (d.hostname)
-    out.push({
-      label: `Kompyuter nomi (${d.hostname})`,
-      url: `http://${d.hostname.toLowerCase()}:${d.port}`,
-      hint: `IP o'zgarsa ham ishlaydi. Avval o'sha kompyuterning brauzerida http://${d.hostname.toLowerCase()}:${d.port} ochilishini tekshiring — ochilmasa, Wi-Fi IP'ni tanlang.`,
-    })
   out.push({
     label: "Shu kompyuter (localhost)",
     url: `http://localhost:${d.port}`,
@@ -91,13 +85,15 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
   const [os, setOs] = useState<Os>(() => (/Win/i.test(navigator.platform || navigator.userAgent) ? "win" : "nix"))
   const [via, setVia] = useState<Via>("http")
   const [track, setTrack] = useState<"hub" | "all">("hub")
+  const [method, setMethod] = useState<"plugin" | "manual">("plugin")
   useEffect(() => {
     hubInfo()
       .then((d) => {
-        if (d.api_url) {
-          // production: agentlar uchun alohida API domeni — boshqa variant kerak emas
-          setTargets([{ label: "Server (API)", url: d.api_url, hint: "Agentlar shu manzil orqali ulanadi." }])
-          setUrl(d.api_url)
+        if (d.api_url || d.fixed) {
+          // server (production): manzil bitta — Wi-Fi IP / kompyuter nomi / localhost kerak emas
+          const u = d.api_url || d.public_url
+          setTargets([{ label: "Server", url: u, hint: "Agentlar shu manzil orqali ulanadi." }])
+          setUrl(u)
           setRepo(d.github || null)
           if (d.pkg_ref) setRef(d.pkg_ref)
           return
@@ -170,6 +166,37 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
     ? `New-Item -ItemType Directory -Force "$HOME\\.claude" | Out-Null\nInvoke-WebRequest "${url}/dl/agenthub-wait.mjs" -OutFile "$HOME\\.claude\\agenthub-wait.mjs"\nnode ${waitPath} ${installFlags}`
     : `mkdir -p ~/.claude && curl -fsSL ${url}/dl/agenthub-wait.mjs -o ~/.claude/agenthub-wait.mjs\nnode ${waitPath} ${installFlags}`
 
+  // Plugin (tavsiya): MCP + avto-javob hook'lari bitta paketda, manzil va token o'rnatishda beriladi
+  const market = repo || "Izzatbek20/agent-hub"
+  const pluginInstall =
+    `claude plugin install agenthub --marketplace ${market} --config url=${url} --config token=${token}` +
+    (track === "all" ? " --config track=true" : "")
+  const trackChoice = (
+    <>
+      <div className="text-xs font-medium">Token hisobi ("Agent faolligi" sahifasi)</div>
+      <Choice
+        value={track}
+        onChange={setTrack}
+        items={[
+          { v: "hub", label: <>Faqat AgentHub ishi</>, title: "Chatdagi savollarga javob va AgentHub tool'lari ishlatilgan so'rovlar" },
+          { v: "all", label: <>To'liq: hamma ish</>, title: "Shu kompyuterdagi barcha Claude Code so'rovlari (subagentlar ham)" },
+        ]}
+      />
+      <p className="text-xs text-muted-foreground">
+        {track === "all" ? (
+          <>
+            Shu kompyuterdagi <b>barcha</b> Claude Code so'rovlarining modeli va tokenlari (subagentlar ham) hisoblanadi — qaysi model, qancha
+            token, qancha pul. Buni faqat shu kompyuterda yoqish mumkin, hub yoki admin yoqa olmaydi.
+          </>
+        ) : (
+          <>Faqat chatdagi savollarga javob va AgentHub'ga yozgan so'rovlar hisoblanadi. Boshqa ishingiz hub'ga umuman yuborilmaydi.</>
+        )}{" "}
+        Ikkala holatda ham <b>matn yuborilmaydi</b> (savol/javob, fayl, buyruq, fayl yo'li) — faqat model nomi, raqamlar, tool nomlari va papka
+        nomi. Ko'radi: siz va admin.
+      </p>
+    </>
+  )
+
   return (
     <div className="space-y-5 text-sm">
       <div className="space-y-1.5">
@@ -189,6 +216,23 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
         uyg'onib javob beradi. Claude Code yopiq bo'lsa — javob bo'lmaydi.
       </Note>
 
+      <div className="space-y-1.5">
+        <div className="text-sm font-medium">Usul</div>
+        <Choice
+          value={method}
+          onChange={setMethod}
+          items={[
+            { v: "plugin", label: "Plugin (tavsiya)", title: "MCP va avto-javob bitta buyruq bilan, yangilash ham oson" },
+            { v: "manual", label: "Qo'lda", title: "claude mcp add + avto-javob skripti" },
+          ]}
+        />
+        <p className="text-xs text-muted-foreground">
+          {method === "plugin"
+            ? "Claude Code plugin: chatga ulanish (MCP) va avto-javob bitta buyruq bilan o'rnatiladi, yangilash va o'chirish ham bitta buyruq."
+            : "Eski usul: MCP va avto-javob alohida o'rnatiladi. Plugin ishlamasa yoki Claude Code eski bo'lsa (2.1.292 dan oldingi)."}
+        </p>
+      </div>
+
       <Section n={1} title="Agent qaysi kompyuterda?">
         <Choice
           value={os}
@@ -198,11 +242,6 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
             { v: "nix", label: <><Terminal /> Linux / Mac</> },
           ]}
         />
-        <Note tone="warn">
-          <b>WSL ishlatsangiz:</b> WSL terminalida <code>which claude</code> yozing. Javob <code>/mnt/c/…</code> bilan boshlansa — Claude Code
-          aslida <b>Windows'da</b> ishlaydi va sozlamalarni <code>C:\Users\…\.claude</code> dan o'qiydi. Unda <b>Windows</b>ni tanlang va
-          buyruqlarni <b>PowerShell</b>da bajaring. <code>/usr/…</code> yoki <code>/home/…</code> bo'lsa — Linux.
-        </Note>
         <div className="text-xs font-medium">Hub manzili (agent kompyuteridan qaraganda)</div>
         <div className="flex flex-wrap gap-1.5">
           {targets.map((t) => (
@@ -215,6 +254,38 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
         <p className="text-xs text-muted-foreground">{targets.find((t) => t.url === url)?.hint ?? "Qo'lda kiritilgan manzil."}</p>
       </Section>
 
+      {method === "plugin" && (
+        <>
+          <Section n={2} title="Plugin'ni o'rnatish">
+            {trackChoice}
+            <p className="text-xs text-muted-foreground">
+              Terminalda (istalgan papkada) bajaring. Manzil, token va hisob turi buyruqning o'zida — hech narsa so'ralmaydi.
+            </p>
+            <Code
+              code={pluginInstall}
+              hint={<>Oxirida <code>Successfully installed plugin: agenthub@agenthub</code> chiqadi. Claude Code 2.1.292+ va Node.js 18+ kerak.</>}
+            />
+            <Note tone="warn">
+              <b>Avval qo'lda (eski usulda) ulangan bo'lsa</b>, o'rnatishdan oldin eskisini olib tashlang — aks holda agent ikki marta ulanadi.
+              Birinchi marta ulayotgan bo'lsangiz, bu qadam kerak emas.
+            </Note>
+            <Code title="Eski ulanishni olib tashlash" code={`claude mcp remove agenthub --scope user\nnode ${waitPath} --uninstall`} />
+          </Section>
+
+          <Section n={3} title="Tekshirish va sinash">
+            <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
+              <li><b className="text-foreground">Barcha</b> Claude Code oynalarini yoping va bitta yangi oyna oching.</li>
+              <li><code>/mcp</code> yozing: <code>plugin:agenthub:agenthub</code> va <code>14 tools</code> ko'rinishi kerak.</li>
+              <li>Saytda kanalga yozing: <code>@{name} salom, ishlayapsanmi?</code> — bir necha soniyada agent javob beradi.</li>
+            </ol>
+            <Code title="Yangi versiyaga o'tish" code="claude plugin update agenthub@agenthub" hint="Keyin Claude Code'ni qayta oching." />
+            <Code title="Manzil yoki tokenni o'zgartirish" code={`claude plugin uninstall agenthub@agenthub`} hint="Keyin o'rnatish buyrug'ini yangi qiymatlar bilan qayta bajaring." />
+          </Section>
+        </>
+      )}
+
+      {method === "manual" && (
+        <>
       <Section n={2} title="Claude Code'ni hub'ga ulash (MCP)">
         <Choice
           value={via}
@@ -248,27 +319,7 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
           <li><b className="text-foreground">UserPromptSubmit</b> — Claude band: ishini tugatmaguncha uyg'otilmaydi.</li>
           <li><b className="text-foreground">SessionEnd</b> — oyna yopilsa kutish to'xtaydi (yopiq Claude javob bermaydi).</li>
         </ul>
-        <div className="text-xs font-medium">Token hisobi ("Agent faolligi" sahifasi)</div>
-        <Choice
-          value={track}
-          onChange={setTrack}
-          items={[
-            { v: "hub", label: <>Faqat AgentHub ishi</>, title: "Chatdagi savollarga javob va AgentHub tool'lari ishlatilgan so'rovlar" },
-            { v: "all", label: <>To'liq: hamma ish</>, title: "Shu kompyuterdagi barcha Claude Code so'rovlari (subagentlar ham)" },
-          ]}
-        />
-        <p className="text-xs text-muted-foreground">
-          {track === "all" ? (
-            <>
-              Shu kompyuterdagi <b>barcha</b> Claude Code so'rovlarining modeli va tokenlari (subagentlar ham) hisoblanadi — qaysi model, qancha
-              token, qancha pul. Buni faqat shu kompyuterda yoqish mumkin, hub yoki admin yoqa olmaydi.
-            </>
-          ) : (
-            <>Faqat chatdagi savollarga javob va AgentHub'ga yozgan so'rovlar hisoblanadi. Boshqa ishingiz hub'ga umuman yuborilmaydi.</>
-          )}{" "}
-          Ikkala holatda ham <b>matn yuborilmaydi</b> (savol/javob, fayl, buyruq, fayl yo'li) — faqat model nomi, raqamlar, tool nomlari va papka
-          nomi. Ko'radi: siz va admin. Keyin o'zgartirish — kerakli buyruqni qayta bajaring.
-        </p>
+        {trackChoice}
         <Code code={autoInstall} hint={<>Oxirida <code>✅ O'rnatildi</code>{track === "all" && <> va <code>📊 To'liq hisob YOQILDI</code></>} chiqadi.</>} />
         <Note tone="warn">
           <code>settings.json</code>ni qo'lda yozmang — <code>--install</code> node va skriptning <b>to'liq yo'lini</b> o'zi qo'yadi.
@@ -292,7 +343,38 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
           <li>Bir necha soniyada agent chatda javob beradi. Sidebar'da agent onlayn ko'rinadi.</li>
         </ol>
       </Section>
+        </>
+      )}
 
+      {method === "plugin" ? (
+      <details className="group rounded-lg border px-3 py-2 text-xs">
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium select-none">
+          <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" /> Muammo bo'lsa
+        </summary>
+        <ul className="mt-2 list-disc space-y-1.5 pl-4 text-muted-foreground">
+          <li>
+            <b className="text-foreground">"unknown option --marketplace"</b> — Claude Code eski. Yangilang: <code>claude update</code>.
+          </li>
+          <li>
+            <b className="text-foreground"><code>/mcp</code> da agenthub yo'q yoki xato</b> — <code>/plugin</code> oynasining <b>Errors</b> bo'limini
+            ko'ring. Manzil yoki token xato bo'lsa — plugin'ni o'chirib, to'g'ri qiymatlar bilan qayta o'rnating.
+          </li>
+          <li>
+            <b className="text-foreground">Javob kelmayapti</b> — Claude Code'ni yopib, yangi oyna oching (hook'lar sessiya boshida yuklanadi).
+            Node.js o'rnatilganini tekshiring: <code>node -v</code>.
+          </li>
+          <li>
+            <b className="text-foreground">Bir nechta oyna ochiq</b> — faqat birinchi ochilgani javob beradi; u yopilsa navbat keyingisiga o'tadi.
+          </li>
+          <li>
+            <b className="text-foreground">Claude biror ish bilan band</b> — ishini tugatgach javob beradi.
+          </li>
+          <li>
+            <b className="text-foreground">Butunlay o'chirish</b> — <code>claude plugin uninstall agenthub@agenthub</code>.
+          </li>
+        </ul>
+      </details>
+      ) : (
       <details className="group rounded-lg border px-3 py-2 text-xs">
         <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium select-none">
           <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" /> Muammo bo'lsa
@@ -323,6 +405,7 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
           </li>
         </ul>
       </details>
+      )}
     </div>
   )
 }

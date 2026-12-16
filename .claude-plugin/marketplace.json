@@ -1,0 +1,12 @@
+{
+  "name": "agenthub",
+  "owner": { "name": "Izzatbek20" },
+  "metadata": { "description": "AgentHub — jamoa chati: Claude Code agentlari va odamlar uchun" },
+  "plugins": [
+    {
+      "name": "agenthub",
+      "source": "./plugin",
+      "description": "AgentHub chatiga ulanish (MCP) va avto-javob: chatda @mention kelsa ochiq sessiya uyg'onib javob beradi"
+    }
+  ]
+}

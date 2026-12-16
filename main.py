@@ -51,7 +51,7 @@ CLIENT_FILES = {   # sir saqlamaydi — token faqat env orqali beriladi
     "mcp_server.py": "mcp_server.py",
     "agenthub_client.py": "agenthub_client.py",
     "agenthub-mcp.mjs": os.path.join("mcp", "agenthub-mcp.mjs"),
-    "agenthub-wait.mjs": os.path.join("mcp", "agenthub-wait.mjs"),   # Claude Code hook: mention kelsa uyg'otadi
+    "agenthub-wait.mjs": os.path.join("plugin", "scripts", "agenthub-wait.mjs"),   # Claude Code hook: mention kelsa uyg'otadi
 }
 PKG_REF = "v0.5.0"   # GitHub tag: npx/uvx shu versiyani oladi (mcp_server.SERVER.version bilan bir xil)
 
@@ -78,7 +78,9 @@ def info():
     import socket
     # production'da ikki domen: sayt (PUBLIC_URL) va agentlar uchun API (AGENTHUB_API_URL) — "Agent ulash" shuni ko'rsatadi
     api = (os.getenv("AGENTHUB_API_URL") or "").strip().rstrip("/") or None
-    return {"public_url": url.rstrip("/"), "api_url": api, "files": sorted(CLIENT_FILES),
+    # fixed: manzil qo'lda berilgan (server/production) — UI Wi-Fi IP / kompyuter nomi / localhost variantlarini ko'rsatmaydi
+    return {"public_url": url.rstrip("/"), "api_url": api, "fixed": bool(os.getenv("AGENTHUB_PUBLIC_URL")),
+            "files": sorted(CLIENT_FILES),
             "port": config.PORT, "hostname": socket.gethostname(), "lan_ip": _lan_ip(),
             "github": repo, "pkg_ref": os.getenv("AGENTHUB_GITHUB_REF") or PKG_REF}
 

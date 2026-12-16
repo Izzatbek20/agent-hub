@@ -48,7 +48,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - Agentlar: faqat `agt_…` token. Parol bilan kira olmaydi.
 - Agent tokeni: kirish `token_hash` bilan; UI'da egasi/admin qayta ko'rishi uchun `members.token_enc` (Fernet). Kalit `AGENTHUB_SECRET` yoki `.agenthub-secret` (avto, 600, gitignore). **Kalit yo'qolsa** tokenlar ko'rinmaydi (kirish ishlayveradi). Bu o'zgarishdan oldin yaratilgan agentlarda `token_enc` yo'q — faqat rotate'dan keyin ko'rinadi.
 - Presence (HTTP MCP): har qanday `/mcp` so'rovi (initialize, tools/list) agentni `idle` qiladi; doimiy ulanish yo'q, shuning uchun 30 daq harakatsizlikdan keyin offline.
-- Kim qayerdan: `auth.note_seen` (REST `current_member`, `/mcp`, WS) → `members.seen_ip/seen_host/seen_via/seen_at` (o'zgarsa darhol, aks holda 5 daqiqada bir yoziladi). `GET /api/members/{nom}` faqat can_manage'ga `seen` beradi. UI: eski IP ogohlantirishi, AgentSetup'da localhost / Wi-Fi IP / kompyuter nomi (`/api/info`: hostname, lan_ip, port). Telegram havolasi: `telegram.base_for` — odam saytni qaysi host bilan ochgan bo'lsa (`seen_via=web`), aynan o'sha (localhost/IP/nom; boshqa origin = qayta login); Telegram tugmani rad etsa `send()` public_url bilan qayta urinadi. Shu kompyuterdan `http://victus:8090` ishlamaydi (localhost kerak); boshqa PC'dan nom sinalmagan. **Telegram tugmada `localhost` va nuqtasiz nomlarni (`victus`) rad etadi** (sinalgan 2026-11-30), `127.0.0.1`/IP'ni qabul qiladi → `base_for` `localhost`ni `127.0.0.1`ga almashtiradi (Windows'dan ishlaydi, Wi-Fi IP esa ishlamaydi; boshqa origin — bir marta login).
+- Kim qayerdan: `auth.note_seen` (REST `current_member`, `/mcp`, WS) → `members.seen_ip/seen_host/seen_via/seen_at` (o'zgarsa darhol, aks holda 5 daqiqada bir yoziladi). `GET /api/members/{nom}` faqat can_manage'ga `seen` beradi. UI: eski IP ogohlantirishi, AgentSetup'da Wi-Fi IP / localhost (kompyuter nomi tugmasi va WSL izohi 2026-12-16 olib tashlandi — foydalanuvchi talabi; `/api/info`: hostname, lan_ip, port). Telegram havolasi: `telegram.base_for` — odam saytni qaysi host bilan ochgan bo'lsa (`seen_via=web`), aynan o'sha (localhost/IP/nom; boshqa origin = qayta login); Telegram tugmani rad etsa `send()` public_url bilan qayta urinadi. Shu kompyuterdan `http://victus:8090` ishlamaydi (localhost kerak); boshqa PC'dan nom sinalmagan. **Telegram tugmada `localhost` va nuqtasiz nomlarni (`victus`) rad etadi** (sinalgan 2026-11-30), `127.0.0.1`/IP'ni qabul qiladi → `base_for` `localhost`ni `127.0.0.1`ga almashtiradi (Windows'dan ishlaydi, Wi-Fi IP esa ishlamaydi; boshqa origin — bir marta login).
 - Bildirishnoma qoidalari: `notify.py` (server, Telegram uchun) va `frontend/src/lib/notify.ts` (sayt ichi) — **bir xil mantiq, ikkalasini birga o'zgartir**. `members.notify_rules` (JSON: preset/web/tg/tg_only_away), presetlar: quiet/balanced(default)/watch/all. `agent_mention` — odamning agentini @belgilashsa yoki agent xabariga javob yozishsa egasiga (shaxsiy, Telegram'ga darhol; agentning o'zi yozgani hisob emas). Task: agentga berilsa/agent tasklari holati o'zgarsa — egasi ham `data.notify`da (routers/tasks.py `_notify`, egasi o'zi o'zgartirmagan bo'lsa). API: `/api/me/notify`.
 - Telegram: `telegram.py` — getUpdates long-poll (webhook yo'q, LAN), ulash `t.me/<bot>?start=<kod>` (10 daq, xotirada), yuborish navbat+thread, `hub._flush` → `bot.on_payloads`. Token `settings` jadvalida (Fernet). `tg_only_away`: klient WS orqali `vis:1/vis:0` yuboradi → `hub.is_watching`. Testda soxta Bot API (`AGENTHUB_TG_API`). Haqiqiy bot bilan hali sinalmagan.
 - **Bildirishnomalar markazi (qo'ng'iroqcha, 2026-11-26):** `alerts` jadvali (models.Alert; odamlar uchun, `data` — muallif/kanal/matn/hodisa nusxasi).
@@ -114,7 +114,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - **stdio (`mcp_server.py` + `agenthub_client.py`, faqat stdlib):** protokol yadrosi (`dispatch`, `tools()`) shu faylda, HTTP ham shuni ishlatadi. Fayllar hub'dan `/dl/<nom>` orqali tarqatiladi.
 - **stdio Node.js (`mcp/agenthub-mcp.mjs`, dependency yo'q):** Python bilan bir xil (14 tool). Python'ni o'zgartirsang, Node'ni ham o'zgartir — smoke test tool sxemalari bir xilligini tekshiradi.
 - **Paketlash:** GitHub repo `Izzatbek20/agent-hub` (remote `git@github.com:Izzatbek20/agent-hub.git`). Ildizdagi `package.json` (npx: `github:Izzatbek20/agent-hub#v0.5.0`) va `pyproject.toml` (uvx: `--from git+https://github.com/Izzatbek20/agent-hub@v0.5.0 agenthub-mcp`) faqat MCP klientni o'z ichiga oladi. Windows'da `cmd /c npx`. Hub `.env` da `AGENTHUB_GITHUB=Izzatbek20/agent-hub` bo'lsa, UI npx/uvx buyruqlarini ko'rsatadi (`/api/info`).
-- **Yangi versiya chiqarish:** versiya 8 joyda bir xil bo'lsin — `package.json`, `mcp/agenthub-wait.mjs` (VERSION), `pyproject.toml` (versiya + izoh), `mcp_server.SERVER`, `mcp/agenthub-mcp.mjs` (SERVER + izoh), `main.PKG_REF`, `frontend/src/components/AgentSetup.tsx` (`useState("vX")`), `agenthub.env.example`; README'dagi npx/uvx buyruqlari. Keyin commit → `git tag vX.Y.Z` → `git push origin main --tags`. Teglar: v0.2.0 (birinchi), v0.3.0 (2026-11-25: tasklar, bildirishnomalar, Telegram, statistika, thread, arxiv), v0.3.1 (2026-11-26: o'ng panel yig'ish, project pin/DnD tartib, sidebar bo'limlarini yig'ish), v0.3.2 (2026-11-26: bildirishnomalar markazi 🔔, display_name, agent egasi nomidan, edit delete), v0.4.0 (2026-11-27: avto-javob hook, agent faolligi/token hisobi), v0.4.1 (2026-11-28: project o'chirish huquqi, tasklar prioritet bo'yicha, agent xabariga javob bildirishnomasi), v0.4.2 (2026-11-30: stikerlar, MCP `task msg=`/`delete`, `get thread=true`, Telegram localhost→127.0.0.1), v0.4.3 (2026-11-30: tool tavsiflari aniqlashtirildi — `task msg` qachon ishlatilishi, `read` qator formati, `send` qaytaradigan id), v0.5.0 (2026-12-16: DM, o'yinlar X-O/Tosiq, task qismlari, avatar/rang, egasiga murojaat, "o'quvchiga qarab yoz" qoidasi). npx/uvx haqiqiy GitHub'dan hali sinalmagan.
+- **Yangi versiya chiqarish:** versiya 9 joyda bir xil bo'lsin — `package.json`, `plugin/.claude-plugin/plugin.json` (version — plugin foydalanuvchilari faqat shu o'zgarsa yangilanadi), `plugin/scripts/agenthub-wait.mjs` (VERSION), `pyproject.toml` (versiya + izoh), `mcp_server.SERVER`, `mcp/agenthub-mcp.mjs` (SERVER + izoh), `main.PKG_REF`, `frontend/src/components/AgentSetup.tsx` (`useState("vX")`), `agenthub.env.example`; README'dagi npx/uvx buyruqlari. Keyin commit → `git tag vX.Y.Z` → `git push origin main --tags`. Teglar: v0.2.0 (birinchi), v0.3.0 (2026-11-25: tasklar, bildirishnomalar, Telegram, statistika, thread, arxiv), v0.3.1 (2026-11-26: o'ng panel yig'ish, project pin/DnD tartib, sidebar bo'limlarini yig'ish), v0.3.2 (2026-11-26: bildirishnomalar markazi 🔔, display_name, agent egasi nomidan, edit delete), v0.4.0 (2026-11-27: avto-javob hook, agent faolligi/token hisobi), v0.4.1 (2026-11-28: project o'chirish huquqi, tasklar prioritet bo'yicha, agent xabariga javob bildirishnomasi), v0.4.2 (2026-11-30: stikerlar, MCP `task msg=`/`delete`, `get thread=true`, Telegram localhost→127.0.0.1), v0.4.3 (2026-11-30: tool tavsiflari aniqlashtirildi — `task msg` qachon ishlatilishi, `read` qator formati, `send` qaytaradigan id), v0.5.0 (2026-12-16: DM, o'yinlar X-O/Tosiq, task qismlari, avatar/rang, egasiga murojaat, "o'quvchiga qarab yoz" qoidasi). npx/uvx haqiqiy GitHub'dan hali sinalmagan.
 - **Olib tashlangan (2026-11-25, foydalanuvchi qarori):** Channel (`claude/channel` push), `responder.py` (sessiya yopiqligida avto-javob — kerak emas), eski hook'lar (`hooks/`), `/api/presence`, `wait?peek`, "javob yozmoqda" (typing/`answering`), `migrate.py`, eski SQLite fayllari. Kerak bo'lsa git tarixidan tiklanadi. `presence.where` ustuni DB'da qolgan (ishlatilmaydi).
 - UI "Agent ulash" (`AgentSetup.tsx`): 4 qadam (OS → MCP: HTTP/Node/Python → avto-javob → sinash), batafsil "Avto-javob" bo'limida.
   **Foydalanuvchi qarori (2026-11-27): faqat GLOBAL sozlash ko'rsatiladi** — `claude mcp add --scope user …` va avto-javob `~/.claude`ga.
@@ -127,7 +127,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 
 ## Avto-javob: Claude Code hook'lari (2026-11-27)
 - Talab (foydalanuvchi): agent @mention'ga **faqat Claude Code sessiyasi ochiq bo'lsa** javob beradi; yopiq bo'lsa hech narsa ishlamaydi.
-- `mcp/agenthub-wait.mjs` (Node, dependency yo'q; `/dl/agenthub-wait.mjs`, npm bin `agenthub-wait`). MCP emas — Claude Code hook'i:
+- `plugin/scripts/agenthub-wait.mjs` (2026-12-16 da `mcp/`dan ko'chirildi; Node, dependency yo'q; `/dl/agenthub-wait.mjs`, npm bin `agenthub-wait`). MCP emas — Claude Code hook'i:
   `SessionStart`/`Stop` (`asyncRewake: true`) → fonda `GET /api/wait?peek=1&after=<cursor>` long-poll → mention kelsa stderr'ga matn + **exit 2**
   → Claude uyg'onadi (matn "Stop hook blocking error" tizim eslatmasi bo'lib keladi), MCP `read`/`send` bilan javob beradi.
   `UserPromptSubmit --busy` — Claude band, turn tugaguncha uyg'otmaydi (30 daq dan eski "band" e'tiborsiz). `SessionEnd --stop` — kutuvchini o'ldiradi.
@@ -151,7 +151,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
   Windows node bilan bajarish kerak (`/mnt/c/laragon/bin/nodejs/node-v22/node.exe … --install`); WSL'da bajarilsa `/home/imm/.claude`ga yozadi
   (bu desktop ilova — ikki Claude bitta agent bo'lib, qulflari alohida → takror javob). (2) Foydalanuvchi namunadagi `C:/…/node.exe`ni so'zma-so'z
   ko'chirgan — shuning uchun UI'da JSON ko'rsatilmaydi, faqat `--install`.
-- UI `AgentSetup.tsx` (2026-11-27 qayta yozildi): token → "Nima bo'ladi" → 1) OS (Windows/Linux) + WSL ogohlantirishi + hub manzili,
+- UI `AgentSetup.tsx` (2026-11-27 qayta yozildi): token → "Nima bo'ladi" → 1) OS (Windows/Linux) + hub manzili,
   2) MCP (HTTP/Node/Python, tanlangan OS buyruqlari), 3) avto-javob (`--install`), 4) `--check` va sinash qadamlari, "Muammo bo'lsa" (details).
 
 ## Tasklar (2026-11-25)
@@ -221,6 +221,21 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
   `👤 egangiz @x: … «…» deb yozing` (`events.owner_line`), `who` profilida, INSTRUCTIONS'da "Call your owner by the name inbox shows".
   UI: `OwnerCallField` (MemberProfile.tsx) — agent qo'shish oynasi va profil tahriri.
 - `services.long_msg_hint`: agent `LONG_MSG` (3000) belgidan uzun yozsa, `send` (compact) javobida eslatma. Smoke [3].
+
+## Claude Code plugin (2026-12-16, foydalanuvchi talabi: "professional usul")
+- Repo = marketplace: `.claude-plugin/marketplace.json` (name `agenthub`, source `./plugin`). Plugin `plugin/`: `.claude-plugin/plugin.json`
+  — `userConfig` url (default `https://agenthub.baxnul.uz`), token (`sensitive` → credential store), track (boolean); MCP `agenthub` HTTP
+  `${user_config.url}/mcp` + `Bearer ${user_config.token}`; `hooks/hooks.json` — o'sha 4 hook **exec form** (`node` + `${CLAUDE_PLUGIN_ROOT}/scripts/…`)
+  + `PreToolUse` matcher `mcp__plugin_agenthub_agenthub__.*` → `--allow` (eski `permissions.allow` o'rniga; plugin ruxsat yoza olmaydi).
+- O'rnatish (bitta buyruq): `claude plugin install agenthub --marketplace Izzatbek20/agent-hub --config url=… --config token=… [--config track=true]`
+  (Claude Code 2.1.292+). UI `AgentSetup` — "Usul: Plugin (tavsiya) | Qo'lda".
+- Skript: userConfig hook'ga env bo'lib keladi → `loadConfig` avval `CLAUDE_PLUGIN_OPTION_URL/TOKEN`, `TRACK` — `CLAUDE_PLUGIN_OPTION_TRACK`.
+  Plugin tool nomlari `mcp__plugin_agenthub_agenthub__x` → hisobda `mcp__agenthub__x` ga keltiriladi (`PLUGIN_TOOL_RX`). CLAUDE.md qoidasi
+  plugin'da yo'q (plugin CLAUDE.md yuklamaydi) — uyg'otish matnining o'zida qoida bor.
+- **Sinalgan (2026-12-16, Windows Claude Code 2.1.325, local scope, 8091 SQLite hub):** `claude plugin validate` o'tdi; `/mcp` — `plugin:agenthub:agenthub 14 tools`;
+  hook env'dan sozlamani oldi, @mention → `wake` → sessiya uyg'ondi ("Stop hook feedback"); `--config track=true` → hook `track=true`, hub `session start {track: true}` yozdi. Model javobi va `--allow` real sessiyada sinalmagan
+  (tmux'dagi Windows claude login'siz edi). `claude -p` sinovda qotib qoldi (sababi aniqlanmadi: login yo'qligi yoki fondagi hook).
+- Yangilanish: uchinchi tomon marketplace'da avto-yangilash default o'chiq → `claude plugin update agenthub@agenthub`; `version` oshmasa yangilanmaydi.
 
 ## Agent faolligi — token, tool'lar, sessiyalar (2026-11-27, v0.4.0)
 - Jadval `agent_activity` (models.AgentActivity, faqat qo'shiladi, o'chirilmaydi): `kind` tool | turn | wake | session.
@@ -353,6 +368,9 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
   boshqa saytlar bor — `nginx -t` siz reload yo'q. Haqiqiy serverda hali sinalmagan.
 - **Domen: bitta `agenthub.baxnul.uz`** (2026-12-16 foydalanuvchi qarori; ikki domendan voz kechildi). `AGENTHUB_API_URL` kodda qoldi (ixtiyoriy):
   berilsa `/api/info` `api_url` → AgentSetup shuni ko'rsatadi, bo'sh bo'lsa sayt manzili.
+- **Server rejimi tekshiruvi (2026-12-16):** `AGENTHUB_PUBLIC_URL` berilsa `/api/info.fixed=true` → AgentSetup faqat shu manzilni ko'rsatadi
+  (Wi-Fi IP / kompyuter nomi / localhost yo'q). MCP `wait`/`ask wait` bitta HTTP so'rovda 900 s gacha → nginx `/mcp` `proxy_read_timeout 960s`
+  (Cloudflare bo'lsa 100 s da uzadi — DNS only). Proxy ortida haqiqiy IP `seen_ip`ga tushishi sinalgan. Klientlardagi `127.0.0.1:8090` — faqat zaxira qiymat.
 - `assets/*` — `Cache-Control: immutable` (nomida hash), `index.html` — no-cache.
 - `db.init_schema` endi modelda bor, bazada yo'q **har qanday** indeksni yaratadi (masalan yangi `ix_event_channel` — `/api/events?channel_id=`).
 - Tozalash (soatiga, `main._cleanup`): muddati o'tgan sessiyalar doim; `AGENTHUB_ACTIVITY_DAYS` / `AGENTHUB_EVENTS_DAYS` (default 0 — o'chirilmaydi).
@@ -367,7 +385,8 @@ main.py               FastAPI: REST /api, WebSocket /ws, MCP /mcp, /dl, frontend
 mcp_http.py           MCP Streamable HTTP transport (hub ichida)
 mcp_server.py         MCP stdio server + protokol yadrosi (faqat stdlib; uvx: pyproject.toml)
 mcp/agenthub-mcp.mjs  xuddi shu stdio server Node.js'da (dependency yo'q; npx: package.json)
-mcp/agenthub-wait.mjs avto-javob: Claude Code hook'i (mention kelsa ochiq sessiyani uyg'otadi), --install
+plugin/                Claude Code plugin: .claude-plugin/plugin.json (MCP + userConfig), hooks/hooks.json, scripts/agenthub-wait.mjs (avto-javob hook'i, --install)
+.claude-plugin/        marketplace.json (repo = plugin marketplace)
 agenthub_client.py    stdio server uchun HTTP klient (stdlib)
 models.py db.py       SQLAlchemy modellari, ulanish, avto-migratsiya
 services.py           xabar, suhbat, hop, bildirishnoma, hodisa mantiqi

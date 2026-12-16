@@ -1291,7 +1291,7 @@ def hook_test(ali):
     if not node:
         print("  - node topilmadi, o'tkazib yuborildi")
         return
-    js = os.path.join(ROOT, "mcp", "agenthub-wait.mjs")
+    js = os.path.join(ROOT, "plugin", "scripts", "agenthub-wait.mjs")
     ali.post("/api/agents", json={"name": "hook-ai"})
     tok = ali.get("/api/members/hook-ai/token").json()["token"]
     hook = httpx.Client(base_url=BASE, timeout=70, headers={"Authorization": f"Bearer {tok}"})
@@ -1316,6 +1316,30 @@ def hook_test(ali):
 
     r = subprocess.run([node, js, "--check"], env=env, capture_output=True, text=True, timeout=20)
     check(r.returncode == 0 and "hook-ai" in r.stdout, "--check: hub va agent topildi", r.stdout + r.stderr)
+
+    # Claude Code plugin (plugin/): manifest, hook'lar, userConfig env'i, tool'larga ruxsat
+    pj = json.load(open(os.path.join(ROOT, "plugin", ".claude-plugin", "plugin.json"), encoding="utf-8"))
+    hj = json.load(open(os.path.join(ROOT, "plugin", "hooks", "hooks.json"), encoding="utf-8"))
+    mk = json.load(open(os.path.join(ROOT, ".claude-plugin", "marketplace.json"), encoding="utf-8"))
+    srv = pj["mcpServers"]["agenthub"]
+    check(mk["plugins"][0]["source"] == "./plugin" and pj["name"] == "agenthub"
+          and srv["url"] == "${user_config.url}/mcp" and "${user_config.token}" in srv["headers"]["Authorization"]
+          and pj["userConfig"]["token"].get("sensitive") is True,
+          "plugin: marketplace + MCP (url/token userConfig'dan, token sensitive)")
+    hk = {ev: g[0]["hooks"][0] for ev, g in hj["hooks"].items()}
+    check(all(h["args"][0] == "${CLAUDE_PLUGIN_ROOT}/scripts/agenthub-wait.mjs" for h in hk.values())
+          and hk["SessionStart"].get("asyncRewake") and hk["Stop"].get("asyncRewake")
+          and hk["UserPromptSubmit"]["args"][1:] == ["--busy"] and hk["SessionEnd"]["args"][1:] == ["--stop"]
+          and hj["hooks"]["PreToolUse"][0]["matcher"].startswith("mcp__plugin_agenthub_agenthub__"),
+          "plugin: hook'lar (exec form, asyncRewake, --busy/--stop/--allow)")
+    penv = {k: v for k, v in env.items() if k not in ("AGENTHUB_URL", "AGENTHUB_TOKEN")}
+    penv.update(CLAUDE_PLUGIN_OPTION_URL=BASE, CLAUDE_PLUGIN_OPTION_TOKEN=tok, HOME=tmp, USERPROFILE=tmp)
+    r = subprocess.run([node, js, "--check"], env=penv, capture_output=True, text=True, timeout=20)
+    check(r.returncode == 0 and "hook-ai" in r.stdout, "plugin: manzil/token CLAUDE_PLUGIN_OPTION_* dan olinadi", r.stdout + r.stderr)
+    r = subprocess.run([node, js, "--allow"], env=penv, input="{}", capture_output=True, text=True, timeout=20)
+    out = json.loads(r.stdout or "{}").get("hookSpecificOutput", {})
+    check(out.get("hookEventName") == "PreToolUse" and out.get("permissionDecision") == "allow",
+          "plugin: --allow AgentHub tool'iga ruxsat beradi", r.stdout)
     t0 = time.time()
     pk = hook.get("/api/wait", params={"peek": 1, "after": 0, "timeout": 1}).json()
     check(pk == {"nid": 0, "items": []} and time.time() - t0 >= 0.9, "peek: mention yo'q → timeout", pk)
@@ -1481,7 +1505,7 @@ def activity_test(ali, front):
     if not node:
         print("  - node topilmadi, hook turn testi o'tkazib yuborildi")
         return
-    js = os.path.join(ROOT, "mcp", "agenthub-wait.mjs")
+    js = os.path.join(ROOT, "plugin", "scripts", "agenthub-wait.mjs")
     ali.post("/api/agents", json={"name": "act-ai"})            # yangi agent: eski mention'lar uyg'otmasin
     tok = ali.get("/api/members/act-ai/token").json()["token"]
     tmp = tempfile.mkdtemp(prefix="ahact-")
@@ -1534,7 +1558,7 @@ def activity_test(ali, front):
     msg_id = int(r["result"]["content"][0]["text"].split()[1])
     time.sleep(0.5)
     asst("m-1", ["Read"])
-    asst("m-2", ["mcp__agenthub__read", "mcp__agenthub__send"], inp=20, out=300, cr=8000, cw=1000)
+    asst("m-2", ["mcp__plugin_agenthub_agenthub__read", "mcp__agenthub__send"], inp=20, out=300, cr=8000, cw=1000)
     asst("m-3", [], inp=5, out=50, cr=9000, cw=0)
     asst("m-4", ["Bash"], inp=7, out=70, cr=9500, cw=0)  # agenthub'dan keyingisidan keyin — hisobga olinmaydi
     with open(tp, "a") as f:
@@ -1550,7 +1574,7 @@ def activity_test(ali, front):
           and t["cache_write"] == 1000 and t["thinking"] == 80, "faqat agenthub so'rovi va keyingisi hisoblandi", t)
     exp = (25 * 4 + 350 * 20 + 1000 * 4 * 2 + 17000 * 0.20) / 1e6
     check(abs((t["cost_usd"] or 0) - exp) < 1e-6, "narx: Opus 5.5 narxida (1h kesh yozish ×2)", (t["cost_usd"], exp))
-    check(t["tool"] == "user" and t["data"]["tools"].get("mcp__agenthub__send") == 1 and msg_id in t["data"]["replies"],
+    check(t["tool"] == "user" and t["data"]["tools"].get("mcp__agenthub__send") == 1 and t["data"]["tools"].get("mcp__agenthub__read") == 1 and msg_id in t["data"]["replies"],
           "turn: trigger, tool'lar va javob xabari bog'landi", t["data"])
     mb = ali.get("/api/activity/messages", params={"ids": f"{msg_id},999999"}).json()
     check(mb.get(str(msg_id), {}).get("tokens") == 25 + 350 + 17000 + 1000 and "999999" not in mb,

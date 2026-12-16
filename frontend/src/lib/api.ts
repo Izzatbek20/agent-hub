@@ -300,6 +300,8 @@ export interface HubInfo {
   public_url: string
   /** production: agentlar ulanadigan alohida API domeni (AGENTHUB_API_URL) */
   api_url?: string | null
+  /** AGENTHUB_PUBLIC_URL berilgan (server): manzil bitta, lokal variantlar yo'q */
+  fixed?: boolean
   port: number
   hostname: string
   lan_ip: string

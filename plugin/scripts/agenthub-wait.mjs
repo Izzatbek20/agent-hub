@@ -6,7 +6,9 @@
  * kelsa matnni chiqarib exit 2 qiladi → hook'dagi `asyncRewake` Claude'ni uyg'otadi, Claude MCP tool'lari
  * (read/send) bilan javob yozadi. Sessiya yopiq bo'lsa hech narsa ishlamaydi. Kutish paytida token sarflanmaydi.
  *
- * O'rnatish (global, bir marta):  node ~/.claude/agenthub-wait.mjs --install
+ * O'rnatish — Claude Code plugin (tavsiya):  /plugin marketplace add Izzatbek20/agent-hub → /plugin install agenthub@agenthub
+ *   plugin manzil va tokenni so'raydi (env CLAUDE_PLUGIN_OPTION_URL/TOKEN), MCP va hook'larni o'zi ulaydi (plugin/hooks/hooks.json).
+ * Qo'lda (eski usul, global, bir marta):  node ~/.claude/agenthub-wait.mjs --install
  *   → ~/.claude/settings.json ga hook'lar (SessionStart, Stop, UserPromptSubmit, SessionEnd) va mcp__agenthub ruxsati,
  *     ~/.claude/CLAUDE.md ga qoida qo'shiladi. Olib tashlash: --uninstall.  Tekshirish: --check.
  *
@@ -14,6 +16,7 @@
  *   (argumentsiz) SessionStart/Stop: Claude bo'sh → kutishni boshlaydi.
  *   --busy        UserPromptSubmit: Claude ishlayapti → mention kelsa ham turn tugaguncha uyg'otmaydi.
  *   --stop        SessionEnd: kutuvchini to'xtatadi, agent qulfini bo'shatadi.
+ *   --allow       PreToolUse (faqat plugin): AgentHub MCP tool'lariga ruxsat (eski usuldagi permissions.allow o'rniga).
  *
  * Bitta sessiya — bitta kutuvchi. Bitta AGENT — bitta javob beruvchi sessiya (agent qulfi): bir nechta oyna ochiq
  * bo'lsa, birinchisi javob beradi, qolganlari navbatda turadi; u yopilsa — keyingisi.
@@ -43,10 +46,13 @@ const BUSY_QUIET_MS = 10 * 60_000; // "band", lekin transkript 10 daqiqa jim —
 const STATE_DIR = join(tmpdir(), "agenthub-wait");
 
 const args = process.argv.slice(2);
-const MODES = ["stop", "busy", "check", "install", "uninstall"];
+const MODES = ["stop", "busy", "allow", "check", "install", "uninstall"];
+// plugin sifatida o'rnatilganda MCP tool'lari shunday nomlanadi — hisobda eski nomga keltiriladi
+const PLUGIN_TOOL_RX = /^mcp__plugin_agenthub_agenthub__/;
 const mode = MODES.find((m) => args.includes(`--${m}`)) || "wait";
 // to'liq hisob: hook buyrug'ida --track (o'rnatishda tanlanadi) yoki env. Hub buni yoqa olmaydi — faqat shu kompyuterda.
-const TRACK = args.includes("--track") || ["all", "1", "true"].includes(String(process.env.AGENTHUB_TRACK || "").toLowerCase());
+const TRACK = args.includes("--track") || ["all", "1", "true"].includes(String(process.env.AGENTHUB_TRACK || "").toLowerCase())
+  || ["1", "true"].includes(String(process.env.CLAUDE_PLUGIN_OPTION_TRACK || "").toLowerCase());   // plugin: userConfig.track
 
 function log(msg) {
   const f = process.env.AGENTHUB_WAIT_LOG;
@@ -68,6 +74,9 @@ function fromServers(servers) {
 }
 
 function loadConfig(projectDir) {
+  // plugin: userConfig qiymatlari hook jarayoniga env bo'lib keladi
+  if (process.env.CLAUDE_PLUGIN_OPTION_TOKEN)
+    return { url: process.env.CLAUDE_PLUGIN_OPTION_URL, token: process.env.CLAUDE_PLUGIN_OPTION_TOKEN };
   if (process.env.AGENTHUB_TOKEN) return { url: process.env.AGENTHUB_URL, token: process.env.AGENTHUB_TOKEN };
   const dirs = [projectDir, process.env.CLAUDE_PROJECT_DIR, process.cwd()].filter(Boolean);
   for (const d of dirs) {
@@ -261,7 +270,7 @@ function parseRequests(lines, reqs, sub, times) {
     const id = (sub ? "s:" : "") + (m.id || e.uuid);
     const r = reqs.get(id) || { tools: [], sub };
     r.usage = m.usage; r.model = m.model;
-    for (const c of m.content || []) if (c?.type === "tool_use" && c.name) r.tools.push(c.name);
+    for (const c of m.content || []) if (c?.type === "tool_use" && c.name) r.tools.push(c.name.replace(PLUGIN_TOOL_RX, "mcp__agenthub__"));
     reqs.set(id, r);
   }
 }
@@ -341,6 +350,11 @@ function collectTurn(input, sid) {
 // ------------------------------------------------------------------ asosiy
 async function main() {
   if (mode === "install" || mode === "uninstall") return install(mode === "uninstall");
+  if (mode === "allow") {        // PreToolUse: AgentHub tool'lari ruxsat so'ramasin (matcher hooks.json'da)
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: {
+      hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "AgentHub tool'i" } }));
+    return 0;
+  }
   const input = mode === "check" ? {} : await readStdin();
   const sid = input.session_id || process.env.CLAUDE_SESSION_ID || "default";
 
@@ -408,7 +422,7 @@ async function main() {
   writeSess(sid, { pid: process.pid, busy: false, lock: key, started: Date.now() });
   const parent = process.ppid;
   const mine = () => readSess(sid).pid === process.pid;
-  log(`start sid=${sid} base=${base}`);
+  log(`start sid=${sid} base=${base} track=${TRACK}`);
 
   let backoff = 5, standby = false;
   for (;;) {
