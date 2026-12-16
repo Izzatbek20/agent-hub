@@ -348,10 +348,11 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 ## Production (2026-12-14)
 - `AGENTHUB_PROXY=1` (+ `AGENTHUB_FORWARDED_IPS`, default 127.0.0.1) — nginx ortida haqiqiy IP (login bloklash, "kim qayerdan").
 - **`deploy/` (2026-12-16, foydalanuvchi talabi: faqat fayllarning o'zi, joylashni server agenti qiladi):** `agenthub.service`
-  (`/var/www/agenthub`, user `agenthub`), `nginx-agenthub.conf` (ikki domen, snippet/skriptsiz), `agenthub.env.example`, qisqa `README.md`.
+  (`/var/www/agenthub`, user `agenthub`), `nginx-agenthub.conf` (bitta domen, snippet/skriptsiz), `agenthub.env.example`, qisqa `README.md`.
   install/update skriptlari va proxy snippet olib tashlangan (ortiqcha deb). Server: Python 3.10 → uv bilan 3.12, Node yo'q (dist lokal build),
   boshqa saytlar bor — `nginx -t` siz reload yo'q. Haqiqiy serverda hali sinalmagan.
-- **Ikki domen:** sayt (`AGENTHUB_PUBLIC_URL`) va agentlar uchun API (`AGENTHUB_API_URL`) → `/api/info` `api_url`; AgentSetup shuni ko'rsatadi.
+- **Domen: bitta `agenthub.baxnul.uz`** (2026-12-16 foydalanuvchi qarori; ikki domendan voz kechildi). `AGENTHUB_API_URL` kodda qoldi (ixtiyoriy):
+  berilsa `/api/info` `api_url` → AgentSetup shuni ko'rsatadi, bo'sh bo'lsa sayt manzili.
 - `assets/*` — `Cache-Control: immutable` (nomida hash), `index.html` — no-cache.
 - `db.init_schema` endi modelda bor, bazada yo'q **har qanday** indeksni yaratadi (masalan yangi `ix_event_channel` — `/api/events?channel_id=`).
 - Tozalash (soatiga, `main._cleanup`): muddati o'tgan sessiyalar doim; `AGENTHUB_ACTIVITY_DAYS` / `AGENTHUB_EVENTS_DAYS` (default 0 — o'chirilmaydi).

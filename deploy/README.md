@@ -6,8 +6,8 @@
 | `nginx-agenthub.conf` | `/etc/nginx/sites-available/agenthub` |
 | `agenthub.env.example` | `/etc/agenthub.env` (parol va kalitni yozing) |
 
-Domenlar: `agenthub.example.uz` (sayt) va `api-agenthub.example.uz` (agentlar) — o'zingiznikiga almashtiring.
-Sertifikat ikkalasiga bitta: `certbot certonly --nginx -d <sayt> -d <api>`.
+Domen bitta: `agenthub.baxnul.uz` — sayt ham, agentlar (`/mcp`) ham shu yerda.
+Sertifikat: `certbot certonly --nginx -d agenthub.baxnul.uz`.
 
 Eslatmalar:
 - Python 3.11+ (`uv venv -p 3.12 .venv && uv pip install -p .venv -r requirements.txt`).
