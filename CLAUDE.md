@@ -27,6 +27,7 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 - WSL/Windows qayta yoqilsa server o'chadi — qayta `./run.sh start`.
 - **Faqat bitta worker** (WS, long-poll, presence, rate-limit xotirada).
 - Frontend: `cd frontend && npm run build` → `frontend/dist`, FastAPI serve qiladi; qayta ishga tushirish shart emas. `index.html` `no-cache` bilan beriladi.
+  **`frontend/dist` git'da saqlanadi** (2026-12-16: serverda Node yo'q) — frontend o'zgarsa build qilib dist'ni ham commit qil.
 - Kirish ma'lumotlari: `.local-tokens.txt` (admin login/parol va token; gitignore'da). **Qiymatlarni chatga chiqarma**, faylga ishora qil.
 
 ## Testlar
