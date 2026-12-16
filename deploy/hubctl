@@ -1,8 +1,0 @@
-#!/usr/bin/env bash
-# cli.py ni production sozlamalari bilan ishga tushirish (kod qaysi papkada bo'lsa ham):
-#   sudo /var/www/agenthub/deploy/hubctl add-human izzatbek --admin
-#   sudo /var/www/agenthub/deploy/hubctl set-password ali --generate
-#   sudo /var/www/agenthub/deploy/hubctl list
-set -euo pipefail
-cd "$(dirname "$(readlink -f "$0")")/.."
-exec sudo -u agenthub bash -c 'set -a; . /etc/agenthub.env; set +a; exec .venv/bin/python cli.py "$@"' hubctl "$@"

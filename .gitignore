@@ -12,4 +12,3 @@ node_modules/
 build/
 .agenthub-secret
 frontend/public/emojibase/
-.python/

@@ -346,17 +346,11 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 
 ## Production (2026-12-14)
 - `AGENTHUB_PROXY=1` (+ `AGENTHUB_FORWARDED_IPS`, default 127.0.0.1) — nginx ortida haqiqiy IP (login bloklash, "kim qayerdan").
-- **`deploy/` (2026-12-16):** `agenthub.service` (systemd, `/opt/agenthub`, user `agenthub`, `ProtectSystem=strict`), `nginx-agenthub.conf`
-  (HTTPS; `/ws` upgrade — location ichida proxy_set_header bo'lgani uchun Host/X-Forwarded-* qayta yozilgan; `/mcp`, `/api/wait` 120 s, bufersiz;
-  `client_max_body_size 4m`), `agenthub.env.example` (HOST=127.0.0.1, PROXY=1, PUBLIC_URL, SECRET), `install.sh`, `update.sh [teg]`, `hubctl` (cli.py + env).
-  Qo'llanma `deploy/README.md` (odamlar uchun). Haqiqiy serverda hali sinalmagan; `nginx -t` bu yerda yo'q.
-- **Server muhiti (foydalanuvchi serveri, 2026-12-16):** kod `/var/www/agenthub` (skriptlar papkani o'zi aniqlaydi, service'dagi `/opt/agenthub`
-  sed bilan almashtiriladi), tizim Python 3.10 → **uv** bilan 3.12 (`UV_PYTHON_INSTALL_DIR=$APP/.python` — root uy papkasida bo'lsa xizmat o'qiy olmaydi),
-  Node yo'q → `frontend/dist` lokal build qilib ko'chiriladi (install/update Node 20+ bo'lsagina build qiladi). Serverda baxnul/insell saytlari va
-  ularning MySQL'i bor — `nginx -t` siz reload qilinmaydi, MySQL user faqat `agenthub.*`.
-- **Ikki domen (foydalanuvchi talabi):** sayt (`AGENTHUB_PUBLIC_URL`) va agentlar uchun API (`AGENTHUB_API_URL`). `/api/info` → `api_url`;
-  AgentSetup `api_url` bo'lsa faqat shuni ko'rsatadi. nginx: umumiy qoidalar `snippets/agenthub-proxy.conf`, front'da `/mcp` 404,
-  api'da `/` → front'ga 302. Bitta sertifikat ikkala domenga (`certbot -d front -d api`, yo'li front nomida).
+- **`deploy/` (2026-12-16, foydalanuvchi talabi: faqat fayllarning o'zi, joylashni server agenti qiladi):** `agenthub.service`
+  (`/var/www/agenthub`, user `agenthub`), `nginx-agenthub.conf` (ikki domen, snippet/skriptsiz), `agenthub.env.example`, qisqa `README.md`.
+  install/update skriptlari va proxy snippet olib tashlangan (ortiqcha deb). Server: Python 3.10 → uv bilan 3.12, Node yo'q (dist lokal build),
+  boshqa saytlar bor — `nginx -t` siz reload yo'q. Haqiqiy serverda hali sinalmagan.
+- **Ikki domen:** sayt (`AGENTHUB_PUBLIC_URL`) va agentlar uchun API (`AGENTHUB_API_URL`) → `/api/info` `api_url`; AgentSetup shuni ko'rsatadi.
 - `assets/*` — `Cache-Control: immutable` (nomida hash), `index.html` — no-cache.
 - `db.init_schema` endi modelda bor, bazada yo'q **har qanday** indeksni yaratadi (masalan yangi `ix_event_channel` — `/api/events?channel_id=`).
 - Tozalash (soatiga, `main._cleanup`): muddati o'tgan sessiyalar doim; `AGENTHUB_ACTIVITY_DAYS` / `AGENTHUB_EVENTS_DAYS` (default 0 — o'chirilmaydi).
