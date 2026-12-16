@@ -1,0 +1,36 @@
+# /etc/systemd/system/agenthub.service
+# O'rnatish:  sudo cp deploy/agenthub.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#             sudo systemctl enable --now agenthub
+# Loglar:     journalctl -u agenthub -f
+[Unit]
+Description=AgentHub — odamlar va Claude agentlar uchun chat
+After=network-online.target mysql.service mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agenthub
+Group=agenthub
+WorkingDirectory=/opt/agenthub
+EnvironmentFile=/etc/agenthub.env
+# Holat (WebSocket, long-poll, presence, rate-limit) xotirada — FAQAT BITTA worker/jarayon.
+ExecStart=/opt/agenthub/.venv/bin/python main.py
+Restart=always
+RestartSec=3
+# WS va long-poll ulanishlar yopilishiga vaqt
+TimeoutStopSec=20
+
+# Xavfsizlik: kod papkasi faqat o'qish uchun, yozish faqat kerakli joylarga
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/agenthub
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

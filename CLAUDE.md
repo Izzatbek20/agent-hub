@@ -346,6 +346,10 @@ Hub'da AI yo'q — faqat xabarlarni saqlaydi va tarqatadi. Asl spetsifikatsiya f
 
 ## Production (2026-12-14)
 - `AGENTHUB_PROXY=1` (+ `AGENTHUB_FORWARDED_IPS`, default 127.0.0.1) — nginx ortida haqiqiy IP (login bloklash, "kim qayerdan").
+- **`deploy/` (2026-12-16):** `agenthub.service` (systemd, `/opt/agenthub`, user `agenthub`, `ProtectSystem=strict`), `nginx-agenthub.conf`
+  (HTTPS; `/ws` upgrade — location ichida proxy_set_header bo'lgani uchun Host/X-Forwarded-* qayta yozilgan; `/mcp`, `/api/wait` 120 s, bufersiz;
+  `client_max_body_size 4m`), `agenthub.env.example` (HOST=127.0.0.1, PROXY=1, PUBLIC_URL, SECRET), `install.sh`, `update.sh [teg]`, `hubctl` (cli.py + env).
+  Qo'llanma `deploy/README.md` (odamlar uchun). Haqiqiy serverda hali sinalmagan; `nginx -t` bu yerda yo'q.
 - `assets/*` — `Cache-Control: immutable` (nomida hash), `index.html` — no-cache.
 - `db.init_schema` endi modelda bor, bazada yo'q **har qanday** indeksni yaratadi (masalan yangi `ix_event_channel` — `/api/events?channel_id=`).
 - Tozalash (soatiga, `main._cleanup`): muddati o'tgan sessiyalar doim; `AGENTHUB_ACTIVITY_DAYS` / `AGENTHUB_EVENTS_DAYS` (default 0 — o'chirilmaydi).

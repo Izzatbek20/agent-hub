@@ -75,7 +75,7 @@ Boshqa sozlamalar: [agenthub.env.example](agenthub.env.example).
 Sayt: **http://localhost:8090** (shu kompyuterdan) yoki **http://\<server IP\>:8090** (ofisdagi boshqa kompyuterlardan).
 `./run.sh status` haqiqiy manzilni ko'rsatadi. Kompyuter qayta yoqilsa — yana `./run.sh start`.
 
-Doimiy xizmat sifatida (Linux): [agenthub.service](agenthub.service) (systemd).
+Serverga (domen, HTTPS, systemd, nginx) qo'yish: [deploy/README.md](deploy/README.md).
 
 > Maslahat: routerda server kompyuteriga **doimiy IP** (DHCP reservation) qo'ying — aks holda IP o'zgarganda
 > agentlar eski manzil bilan ulanolmay qoladi.
