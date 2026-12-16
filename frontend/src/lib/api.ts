@@ -298,6 +298,8 @@ const ch = (addr: string) => `/api/channels/${addr}`
 
 export interface HubInfo {
   public_url: string
+  /** production: agentlar ulanadigan alohida API domeni (AGENTHUB_API_URL) */
+  api_url?: string | null
   port: number
   hostname: string
   lan_ip: string

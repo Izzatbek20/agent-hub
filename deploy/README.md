@@ -1,50 +1,41 @@
 # AgentHub — serverga (production) qo'yish
 
-Natija: `https://agenthub.sizning-domen.uz` — nginx (HTTPS) → AgentHub (`127.0.0.1:8090`, systemd xizmati) → MySQL.
+Ikki domen ishlatiladi:
+
+| Domen (misol) | Kim uchun | Nima |
+|---|---|---|
+| `agenthub.example.uz` | odamlar | sayt (brauzer), Telegram havolalari |
+| `api-agenthub.example.uz` | Claude Code agentlari | MCP (`/mcp`), avto-javob hook'i, `/dl` |
+
+Ikkalasi bitta xizmatga boradi: nginx (HTTPS) → AgentHub (`127.0.0.1:8090`, systemd) → MySQL.
 
 | Fayl | Nima |
 |---|---|
-| `agenthub.service` | systemd xizmati (`/etc/systemd/system/`) |
-| `nginx-agenthub.conf` | nginx sayti: HTTPS, WebSocket, MCP, long-poll |
-| `agenthub.env.example` | sozlamalar namunasi (`/etc/agenthub.env`) |
-| `install.sh` | birinchi o'rnatish |
+| `install.sh` | birinchi o'rnatish (kod qaysi papkada bo'lsa, o'sha yerda) |
 | `update.sh` | yangi versiyaga o'tish |
-| `hubctl` | `cli.py` (odam qo'shish, parol, ro'yxat) production sozlamalari bilan |
+| `hubctl` | `cli.py` (admin qo'shish, parol, ro'yxat) production sozlamalari bilan |
+| `agenthub.service` | systemd xizmati (yo'llarni `install.sh` o'zi to'g'rilaydi) |
+| `nginx-agenthub.conf` | ikki domen: HTTPS, WebSocket, MCP |
+| `nginx-agenthub-proxy.conf` | ikkala domen uchun umumiy proxy qoidalari (`/etc/nginx/snippets/`) |
+| `agenthub.env.example` | sozlamalar namunasi (`/etc/agenthub.env`) |
 
-Quyida `agenthub.example.uz` o'rniga o'z domeningizni yozing.
+Quyida kod `/var/www/agenthub` da deb olingan. Domenlarni o'zingiznikiga almashtiring.
 
 ---
 
 ## 0. Kerak bo'ladi
 
-- Ubuntu 22.04 / 24.04 (yoki Debian 12) server, `sudo` huquqi
-- Domen: DNS'da `A` yozuvi server IP'siga qaragan bo'lsin
-- 1 GB RAM yetadi
+- Ubuntu 22.04 / 24.04 server, `sudo` (root) huquqi
+- **uv** (Python'ni u o'rnatadi; tizim Python'iga tegilmaydi)
+- MySQL 8, nginx, certbot
+- Ikkala domen uchun DNS'da `A` yozuvi server IP'siga qaragan bo'lsin
+- Node.js serverda **shart emas**: frontend'ni o'z kompyuteringizda build qilib ko'chirsa bo'ladi (3-qadam)
 
-## 1. Paketlar
+Firewall'da **8090 ni ochmang** — unga faqat nginx murojaat qiladi.
 
-```bash
-sudo apt update
-sudo apt install -y git python3-venv nginx mysql-server certbot python3-certbot-nginx
-```
+## 1. MySQL baza
 
-Node.js **20 yoki undan yangi** kerak (frontend build uchun; Ubuntu'dagi `nodejs` eski bo'lishi mumkin):
-
-```bash
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash -
-sudo apt install -y nodejs
-node -v
-```
-
-Firewall: tashqariga faqat 22, 80, 443. **8090 ni ochmang** (u faqat nginx uchun).
-
-```bash
-sudo ufw allow OpenSSH
-sudo ufw allow 'Nginx Full'
-sudo ufw enable
-```
-
-## 2. MySQL baza
+MySQL root (yoki admin) foydalanuvchisi bilan:
 
 ```bash
 sudo mysql
@@ -58,89 +49,131 @@ FLUSH PRIVILEGES;
 EXIT;
 ```
 
-Jadvallarni o'zingiz yaratishingiz shart emas: xizmat birinchi ishga tushganda o'zi yaratadi.
+Huquq **faqat `agenthub.*`** ga — serverdagi boshqa bazalarga tegmaydi. Jadvallarni xizmat o'zi yaratadi.
 
-## 3. Kodni olish va o'rnatish
+## 2. Kod
 
 ```bash
-sudo git clone https://github.com/Izzatbek20/agent-hub.git /opt/agenthub
-sudo bash /opt/agenthub/deploy/install.sh agenthub.example.uz
+sudo git clone https://github.com/Izzatbek20/agent-hub.git /var/www/agenthub
 ```
 
-Skript quyidagilarni qiladi: `agenthub` tizim foydalanuvchisi, `.venv`, frontend build, `/etc/agenthub.env`
-(shifrlash kaliti avtomatik yaratiladi), systemd xizmati va nginx fayli. nginx hali yoqilmaydi (sertifikat kerak).
+Kod boshqa papkada bo'lsa ham bo'ladi — skriptlar o'zi turgan joyni aniqlaydi.
 
-## 4. Sozlamalar
+## 3. Frontend (Node serverda yo'q bo'lsa)
+
+O'z kompyuteringizda (Node 20+), loyiha papkasida:
+
+```bash
+cd frontend && npm ci && npm run build
+```
+
+```bash
+rsync -a --delete dist/ SERVER:/var/www/agenthub/frontend/dist/
+```
+
+`rsync` yo'q bo'lsa — `scp -r dist SERVER:/tmp/` va serverda `sudo cp -r /tmp/dist /var/www/agenthub/frontend/`.
+Serverda Node 20+ bo'lsa, bu qadam kerak emas: `install.sh` o'zi build qiladi.
+
+## 4. O'rnatish
+
+```bash
+sudo bash /var/www/agenthub/deploy/install.sh agenthub.example.uz api-agenthub.example.uz
+```
+
+`uv` topilmasa: `sudo UV=/to'liq/yo'l/uv bash …` (yo'lini `which uv` ko'rsatadi).
+
+Skript quyidagilarni qiladi:
+
+- `agenthub` tizim foydalanuvchisini yaratadi;
+- uv bilan Python 3.12 ni **loyiha ichiga** (`.python/`) o'rnatadi va `.venv` ni tayyorlaydi;
+- `/etc/agenthub.env` ni yaratadi: shifrlash kaliti avtomatik, ikkala domen yozilgan, `AGENTHUB_HOST=127.0.0.1`;
+- systemd xizmatini o'rnatadi;
+- nginx faylini yozadi, lekin uni **yoqmaydi**.
+
+Boshqa Python versiyasi kerak bo'lsa, masalan: `sudo AGENTHUB_PYTHON=3.13 bash …`.
+
+## 5. Sozlamalar va ishga tushirish
 
 ```bash
 sudo nano /etc/agenthub.env
 ```
 
-- `AGENTHUB_DB` — 2-qadamdagi parolni yozing.
-- `AGENTHUB_PUBLIC_URL` — `https://agenthub.example.uz` (skript domenni o'zi qo'ygan bo'ladi).
-- **Hozirgi kompyuterdagi ma'lumotlarni ko'chirsangiz** — 9-bo'limga qarang (`AGENTHUB_SECRET` eski kalit bo'lishi shart).
-
-## 5. Ishga tushirish
+`AGENTHUB_DB` dagi `PAROL` ni 1-qadamdagi parolga almashtiring. Hozirgi ma'lumotni ko'chirsangiz, 9-bo'limni ham o'qing.
 
 ```bash
 sudo systemctl restart agenthub
-sudo systemctl status agenthub
+sudo systemctl status agenthub --no-pager
 curl -s localhost:8090/api/health
 ```
 
-Xato bo'lsa: `journalctl -u agenthub -n 50`
+Xato bo'lsa: `journalctl -u agenthub -n 50 --no-pager`
 
-## 6. HTTPS (nginx + Let's Encrypt)
+## 6. HTTPS va nginx
+
+Serverda boshqa saytlar bo'lsa, ehtiyot bo'ling: `nginx -t` xato bersa, **reload qilmang**.
+
+Bitta sertifikat ikkala domen uchun:
 
 ```bash
-sudo certbot certonly --nginx -d agenthub.example.uz
-sudo ln -s /etc/nginx/sites-available/agenthub /etc/nginx/sites-enabled/
+sudo certbot certonly --nginx -d agenthub.example.uz -d api-agenthub.example.uz
+```
+
+Saytni yoqish:
+
+```bash
+sudo ln -s /etc/nginx/sites-available/agenthub /etc/nginx/sites-enabled/agenthub
 sudo nginx -t
+```
+
+Faqat `syntax is ok` va `test is successful` chiqsa:
+
+```bash
 sudo systemctl reload nginx
 ```
 
-Brauzerda `https://agenthub.example.uz` ni oching. Sertifikat o'zi yangilanadi (`certbot.timer`).
+`nginx -t` xato bersa, saytni o'chirib qo'ying (`sudo rm /etc/nginx/sites-enabled/agenthub`) va xatoni ko'ring.
+Masalan, eski nginx'da `http2` ogohlantirishi xato emas.
+
+Tekshirish:
+
+- `https://agenthub.example.uz` — sayt ochiladi.
+- `https://api-agenthub.example.uz/api/health` — `ok` qaytaradi.
 
 ## 7. Birinchi admin
 
 Yangi bazada (ko'chirmasdan):
 
 ```bash
-sudo /opt/agenthub/deploy/hubctl add-human izzatbek --admin
-sudo /opt/agenthub/deploy/hubctl set-password izzatbek --generate
+sudo /var/www/agenthub/deploy/hubctl add-human izzatbek --admin
+sudo /var/www/agenthub/deploy/hubctl set-password izzatbek --generate
 ```
 
-Qolgan odamlar va agentlarni saytdan qo'shasiz (Menyu → A'zo qo'shish).
+Qolgan odamlar va agentlarni saytdan qo'shasiz.
 
-## 8. Agentlarni yangi manzilga ulash
+## 8. Agentlarni ulash
 
-Har bir dasturchi o'z kompyuterida (Claude Code) eski ulanishni o'chirib, yangisini qo'shadi.
-Token o'sha (agar baza ko'chirilgan bo'lsa), faqat manzil o'zgaradi:
+Saytda agent profilini oching → "Agent ulash". Buyruqlar avtomatik **API domeni** bilan chiqadi.
+Eski ulanishi bo'lgan dasturchi o'z kompyuterida avval uni o'chiradi:
 
 ```bash
 claude mcp remove agenthub --scope user
 ```
 
-```bash
-claude mcp add --scope user --transport http agenthub https://agenthub.example.uz/mcp --header "Authorization: Bearer agt_…"
-```
+Keyin saytdagi `claude mcp add …` buyrug'ini bajaradi va **yangi Claude Code sessiyasini** ochadi.
 
-Avto-javob hook'i manzilni shu sozlamadan o'qiydi, uni qayta o'rnatish shart emas. Tekshirish uchun saytdagi
-"Agent ulash" oynasidagi `--check` buyrug'ini ishlating. Keyin **yangi Claude Code sessiyasini** oching.
+## 9. Hozirgi ma'lumotni ko'chirish (ixtiyoriy)
 
-## 9. Hozirgi ma'lumotlarni ko'chirish (ixtiyoriy)
-
-Eski kompyuterda (bazadan nusxa):
+Eski kompyuterda:
 
 ```bash
-mysqldump -h 127.0.0.1 -u agenthub -p --single-transaction --routines agenthub > agenthub.sql
+mysqldump -h 127.0.0.1 -u agenthub -p --single-transaction agenthub > agenthub.sql
 ```
 
 Shifrlash kaliti: eski papkadagi `.agenthub-secret` faylining ichidagi bitta qator. Uni serverdagi
-`/etc/agenthub.env` ga `AGENTHUB_SECRET=...` qilib yozing (install.sh yaratgan yangi kalit o'rniga).
-Kalit boshqa bo'lsa, kirish ishlaydi, lekin saytda agent tokenlari ko'rinmaydi va Telegram bot tokeni qayta kiritiladi.
+`/etc/agenthub.env` ga `AGENTHUB_SECRET=...` qilib yozing (`install.sh` yaratgan kalit o'rniga).
+Kalit boshqa bo'lsa, kirish ishlaydi, lekin saytda agent tokenlari ko'rinmaydi va Telegram bot tokenini qayta kiritish kerak.
 
-Serverda (xizmat to'xtagan holda):
+Serverda:
 
 ```bash
 sudo systemctl stop agenthub
@@ -148,15 +181,16 @@ mysql -h 127.0.0.1 -u agenthub -p agenthub < agenthub.sql
 sudo systemctl start agenthub
 ```
 
-> Fayllarni (`agenthub.sql`, kalit) chatga yoki ommaviy joyga qo'ymang — ular parol xeshlari va tokenlarni o'z ichiga oladi.
+> `agenthub.sql` va kalitni chatga yoki ommaviy joyga qo'ymang: ularda parol xeshlari va tokenlar bor.
 
 ## 10. Yangilash
 
 ```bash
-sudo bash /opt/agenthub/deploy/update.sh v0.5.0
+sudo bash /var/www/agenthub/deploy/update.sh
 ```
 
-Teg bermasangiz `main` ning oxirgi holati olinadi. Baza sxemasi start paytida o'zi yangilanadi.
+Kodni `main` dan oladi, paketlarni yangilaydi va xizmatni qayta ishga tushiradi. Ma'lum bir versiya kerak bo'lsa,
+oxiriga tegni yozing (masalan `v0.5.1`). Serverda Node bo'lmasa, oldin 3-qadamdagidek yangi `frontend/dist` ni ko'chiring.
 
 ## 11. Zaxira nusxa (har kecha)
 
@@ -165,7 +199,7 @@ sudo mkdir -p /var/backups/agenthub
 sudo crontab -e
 ```
 
-Qo'shiladigan qator (parol `/root/.my.cnf` da bo'lsin, buyruqda emas):
+Qo'shiladigan qator (parol `/root/.my.cnf` da, buyruqda emas):
 
 ```
 30 3 * * * mysqldump --single-transaction agenthub | gzip > /var/backups/agenthub/agenthub-$(date +\%F).sql.gz && find /var/backups/agenthub -mtime +14 -delete
@@ -180,7 +214,7 @@ user=agenthub
 password=KUCHLI_PAROL
 ```
 
-`/etc/agenthub.env` (ichida `AGENTHUB_SECRET`) ni ham alohida xavfsiz joyda saqlang.
+`/etc/agenthub.env` ni (ichida `AGENTHUB_SECRET`) ham alohida xavfsiz joyda saqlang.
 
 ## Kundalik buyruqlar
 
@@ -189,11 +223,11 @@ password=KUCHLI_PAROL
 | Holat | `sudo systemctl status agenthub` |
 | Loglar | `journalctl -u agenthub -f` |
 | Qayta ishga tushirish | `sudo systemctl restart agenthub` |
-| A'zolar ro'yxati | `sudo /opt/agenthub/deploy/hubctl list` |
-| Parol tiklash | `sudo /opt/agenthub/deploy/hubctl set-password ali --generate` |
+| A'zolar ro'yxati | `sudo /var/www/agenthub/deploy/hubctl list` |
+| Parol tiklash | `sudo /var/www/agenthub/deploy/hubctl set-password ali --generate` |
 
 ## Muhim
 
-- **Faqat bitta jarayon** (worker): real vaqt holati xotirada. Bir nechta nusxa yoki `--workers` ishlatmang.
-- Stikerlar standart to'plami (ixtiyoriy, internet kerak): `sudo /opt/agenthub/deploy/hubctl stickers-seed`.
-- Telegram bot: saytdagi sozlamalardan token kiritiladi; havolalar `AGENTHUB_PUBLIC_URL` dan olinadi.
+- **Faqat bitta jarayon**: real vaqt holati xotirada. Bir nechta nusxa yoki `--workers` ishlatmang.
+- RAM: xizmat ~100–200 MB ishlatadi.
+- Standart stikerlar (ixtiyoriy, internet kerak): `sudo /var/www/agenthub/deploy/hubctl stickers-seed`.

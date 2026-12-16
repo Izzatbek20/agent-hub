@@ -94,6 +94,14 @@ export function AgentSetup({ name, token }: { name: string; token: string }) {
   useEffect(() => {
     hubInfo()
       .then((d) => {
+        if (d.api_url) {
+          // production: agentlar uchun alohida API domeni — boshqa variant kerak emas
+          setTargets([{ label: "Server (API)", url: d.api_url, hint: "Agentlar shu manzil orqali ulanadi." }])
+          setUrl(d.api_url)
+          setRepo(d.github || null)
+          if (d.pkg_ref) setRef(d.pkg_ref)
+          return
+        }
         setTargets(targetsOf(d))
         // sayt nom bilan ochilgan bo'lsa (masalan http://victus:8090) — o'sha, aks holda Wi-Fi IP
         const byName = !/^(localhost|127\.|\[|[\d.]+$)/.test(location.hostname)

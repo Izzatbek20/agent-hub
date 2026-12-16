@@ -76,7 +76,9 @@ def info():
     # AGENTHUB_GITHUB=user/agenthub — berilsa, UI npx/uvx buyruqlarini ko'rsatadi
     repo = (os.getenv("AGENTHUB_GITHUB") or "").strip().strip("/") or None
     import socket
-    return {"public_url": url.rstrip("/"), "files": sorted(CLIENT_FILES),
+    # production'da ikki domen: sayt (PUBLIC_URL) va agentlar uchun API (AGENTHUB_API_URL) — "Agent ulash" shuni ko'rsatadi
+    api = (os.getenv("AGENTHUB_API_URL") or "").strip().rstrip("/") or None
+    return {"public_url": url.rstrip("/"), "api_url": api, "files": sorted(CLIENT_FILES),
             "port": config.PORT, "hostname": socket.gethostname(), "lan_ip": _lan_ip(),
             "github": repo, "pkg_ref": os.getenv("AGENTHUB_GITHUB_REF") or PKG_REF}
 
